@@ -16,11 +16,7 @@ using UnityEngine;
 
 namespace DualWieldLab.DualHolster;
 
-// Client half of the second holster. The server mod appends one real slot, "HolsterLeft", to
-// the Default Inventory template; this lets the compiled client build and show it. Items in it
-// are ordinary native equipment: real addresses, native filters, drag-and-drop transactions,
-// inspection and weight. Required whenever the server mod is installed; harmless without it.
-[BepInPlugin(Id, "DualWield dual holster", "1.2.0")]
+[BepInPlugin(Id, "DualWield dual holster", "1.3.0")]
 [BepInIncompatibility(LegacyId)]
 public sealed class DualHolsterPlugin : BaseUnityPlugin
 {
@@ -32,8 +28,6 @@ public sealed class DualHolsterPlugin : BaseUnityPlugin
     // EquipmentSlot ends at ArmBand = 14 in the inspected build; the appended slot is index 15.
     internal const EquipmentSlot LeftHolster = (EquipmentSlot)15;
     private static ConfigEntry<string> _leftLabel = null!, _rightLabel = null!;
-    // Native size/position of the views each tab's layout changes (one set per EquipmentTab:
-    // character screen, in-raid inventory, insurance screens).
     private static readonly Dictionary<RectTransform, (Vector2 Size, Vector2 Position)> NativeLayout = new();
     private const float HolsterWidth = .8f, Gap = .08f;
     private Harmony? _harmony;
@@ -90,8 +84,7 @@ public sealed class DualHolsterPlugin : BaseUnityPlugin
 
     private void OnDestroy() => _harmony?.UnpatchSelf();
 
-    // InventoryEquipment indexes its slots by Enum.Parse(EquipmentSlot, slot.ID); only the
-    // appended slot name is mapped, every other name still goes through Enum.Parse.
+    // InventoryEquipment indexes slots by Enum.Parse(EquipmentSlot, slot.ID); only the appended slot name is mapped.
     private static IEnumerable<CodeInstruction> ParseTranspiler(IEnumerable<CodeInstruction> instructions)
     {
         MethodInfo parse = AccessTools.Method(typeof(Enum), nameof(Enum.Parse), new[] { typeof(Type), typeof(string) });
@@ -108,19 +101,18 @@ public sealed class DualHolsterPlugin : BaseUnityPlugin
     public static object ParseSlot(Type type, string value)
         => type == typeof(EquipmentSlot) && value == SlotName ? LeftHolster : Enum.Parse(type, value);
 
-    // GetAllSlots walks the built-in EquipmentSlot values, which end before the appended slot.
-    // Its callers are equipment weight, IsItemEquipped, Inventory.AllRealPlayerItems and the
-    // hideout shooting range, which re-clones and releases its equipment through it and would
-    // otherwise keep a stale left pistol.
+    // GetAllSlots walks the built-in EquipmentSlot values, which end before the appended slot. Its callers include
+    // equipment
+    // weight, IsItemEquipped, Inventory.AllRealPlayerItems and the hideout range, which would otherwise keep a stale
+    // left pistol.
     private static void AfterGetAllSlots(InventoryEquipment equipment, ref IEnumerable<Slot> __result)
     {
         if (HasLeftHolster(equipment)) __result = __result.Concat(new[] { equipment.GetSlot(LeftHolster) });
     }
 
-    // The native pistol selection (EFT's SelectSecondaryWeapon/QuickSelectSecondaryWeapon
-    // bindings, 1 by default) resolves only EquipmentSlot.Holster. With that slot empty it now
-    // resolves the left holster instead, and the native selection continues unchanged with the
-    // real item there (one-handed native presentation; no item moves).
+    // The native pistol selection (SelectSecondaryWeapon/QuickSelectSecondaryWeapon) resolves only
+    // EquipmentSlot.Holster;
+    // with that empty it resolves the left holster and the native selection continues with the real item there.
     private static void BeforeSetSlotItem(Player __instance, ref EquipmentSlot equipmentSlot)
     {
         if (equipmentSlot != EquipmentSlot.Holster || __instance == null || !__instance.IsYourPlayer) return;
@@ -130,9 +122,9 @@ public sealed class DualHolsterPlugin : BaseUnityPlugin
             equipmentSlot = LeftHolster;
     }
 
-    // Alt+Click / quick equip asks FindSlotToPickUp, whose pistol list is only EquipmentSlot.Holster:
-    // with the right holster taken it found nothing ("No empty space"). When the native search finds
-    // no slot, an empty left holster that accepts the weapon is offered (its native filters decide).
+    // Alt+Click / quick equip asks FindSlotToPickUp, whose pistol list is only EquipmentSlot.Holster; when the native
+    // search
+    // finds no slot, an empty left holster that accepts the weapon is offered (native filters decide).
     private static void AfterFindSlotToPickUp(InventoryEquipment equipment, Item item, ref ItemAddress __result)
     {
         if (__result != null || !(item is Weapon) || !HasLeftHolster(equipment)) return;
@@ -141,10 +133,9 @@ public sealed class DualHolsterPlugin : BaseUnityPlugin
         __result = left.FindLocationForItem(item, out _);
     }
 
-    // Character previews pick the item in hands from FirstPrimary, SecondPrimary, Holster, Scabbard
-    // (or the controller's ItemInHands), never HOLSTERLEFT: with only the left holster filled they
-    // showed the knife or empty hands. Same rule as the pistol key: the left holster pistol stands in
-    // for an empty Holster.
+    // Character previews pick the item in hands from FirstPrimary, SecondPrimary, Holster, Scabbard (or ItemInHands),
+    // never
+    // HOLSTERLEFT: the left holster pistol stands in for an empty Holster, as for the pistol key.
     private static void AfterGetItemInHands(PlayerVisualRepresentation playerVisual, InventoryController inventoryController, ref Item __result)
     {
         InventoryEquipment? equipment = playerVisual?.Equipment;
@@ -155,9 +146,9 @@ public sealed class DualHolsterPlugin : BaseUnityPlugin
         if (equipment.GetSlot(LeftHolster).ContainedItem is Weapon left) __result = left;
     }
 
-    // Equipping goes through IsAtReachablePlace, which lists the built-in weapon slots only; a
-    // left-holster weapon was "unreachable" and TryProceed equipped the first available weapon
-    // instead. The native conditions (vital parts, examined) still apply.
+    // Equipping goes through IsAtReachablePlace, which lists the built-in weapon slots only, so TryProceed would equip
+    // the
+    // first available weapon instead. The native conditions (vital parts, examined) still apply.
     private static void AfterIsAtReachablePlace(InventoryController __instance, Item item, ref bool __result)
     {
         if (__result || !(item is Weapon) || !(item.Parent?.Container is Slot slot) || slot.ID != SlotName) return;
@@ -169,15 +160,13 @@ public sealed class DualHolsterPlugin : BaseUnityPlugin
     internal static bool HasLeftHolster(InventoryEquipment? equipment)
         => equipment != null && equipment.Slots.Length > (int)LeftHolster && equipment.GetSlot(LeftHolster)?.ID == SlotName;
 
-    // The left view is a native SlotView bound to the real appended Slot. It is offered only
-    // when the loaded equipment has that slot (an unmodded server gives 15 slots).
     private static void BeforeEquipmentTabShow(EquipmentTab __instance, InventoryEquipment equipment,
         ref Dictionary<EquipmentSlot, SlotView> ____slotViews)
     {
         SlotView? holster = __instance._holsterSlot;
         if (holster == null) return;
-        // A tab instantiated inactive (insurance screens) builds its views in Awake, which
-        // Show's own activation would run just after this prefix.
+        // A tab instantiated inactive (insurance screens) builds its views in Awake, which Show's own activation would
+        // run after this prefix.
         if (____slotViews == null && HasLeftHolster(equipment)) __instance.gameObject.SetActive(true);
         var views = ____slotViews;
         if (views == null) return;
@@ -201,7 +190,6 @@ public sealed class DualHolsterPlugin : BaseUnityPlugin
             PlaceSideBySide(rect, source, __instance._primaryWeaponSlot?.transform as RectTransform);
     }
 
-    // SlotView.Show writes the localized slot caption; replace it afterwards.
     private static void AfterEquipmentTabShow(EquipmentTab __instance, Dictionary<EquipmentSlot, SlotView> ____slotViews)
     {
         if (____slotViews == null || !____slotViews.TryGetValue(LeftHolster, out SlotView? left) || left == null
@@ -210,10 +198,6 @@ public sealed class DualHolsterPlugin : BaseUnityPlugin
         Relabel(__instance._holsterSlot.gameObject, _rightLabel.Value);
     }
 
-    // ON SLING | LEFT HOLSTER | RIGHT HOLSTER within the native row, at native height (the item
-    // overlays, ammo count and icon fitting are laid out for it): the holsters become two equal
-    // cells of 80% native width and ON SLING gives up only the rest (about a tenth of its width,
-    // most of it taken from the wide native gap).
     private static void PlaceSideBySide(RectTransform left, RectTransform holster, RectTransform? sling)
     {
         Remember(holster);
@@ -232,7 +216,6 @@ public sealed class DualHolsterPlugin : BaseUnityPlugin
         SetSpan(sling, slingCell.xMin, right);
     }
 
-    // Places a view horizontally between two world x positions, keeping its height and row.
     private static void SetSpan(RectTransform view, float xMin, float xMax)
     {
         float scale = Mathf.Max(1e-4f, view.parent.lossyScale.x);

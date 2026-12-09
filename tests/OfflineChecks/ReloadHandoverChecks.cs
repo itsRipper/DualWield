@@ -24,7 +24,7 @@ internal static class ReloadHandoverChecks
         var nativeReload=nt["EFT.Player/FirearmController/ReloadExternalMagOperation"];
         check("Real native magazine appearance and completion remain authoritative",Has(M(nativeReload,"OnMagAppeared"),"SetupMod")&&Has(M(nativeReload,"SwitchToIdlingState"),"Succeed"));
         var runtime=pt["DualWieldLab.RuntimePlugin"];
-        check("Native animation boundaries restore the ordinary paired arm borrower",Has(M(runtime,"BeforeNativeFrame"),"BeforeNativePose"));
+        check("Native animation boundaries restore the ordinary paired arm borrower",Has(M(runtime,"ApplyBeforeNativeFrame"),"BeforeNativePose"));
         var presentation=M(runtime,"ApplyReloadPresentation");
         check("Cosmetic offhand holster/draw does not swap both arms or move native held props",!Calls(presentation).Any(c=>c.Name is "ApplySwap" or "ApplyDualHold" or "ApplyLoweringPose" or "set_position" or "set_rotation")&&Has(presentation,"get_ReloadVisualTransition"));
         check("Native reload presentation performs no inventory or ammunition operation",!Calls(presentation).Any(c=>c.Name is "Swap" or "ReloadMag" or "TryRunNetworkTransaction" or "PopTo" or "CreateItem"));

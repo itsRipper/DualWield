@@ -73,7 +73,7 @@ internal static class VisualInputChecks
         check("Native idle explicitly sampled after default spawn reset",Array.IndexOf(calls,"ResetStatesToDefault")<Array.IndexOf(calls,"get_FullIdleStateName")&&Has(ctor,"Play")&&Has(ctor,"Update")&&Has(ctor,"IsIdling"));
         check("Native idle presentation does not run chamber SpawnOperation",!Calls(ctor).Any(c=>c.Name is "Spawn" or "Start" or "CreateController" or "PopTo" or "RemoveItem"));
         check("Idle sampling lives only in visual creation",!Has(M(rt,"TryPair"),"ResetStatesToDefault")&&!Has(M(vis,"Align"),"Play")&&!Has(M(vis,"Align"),"Update"));
-        check("Visual alignment repairs parenting and presentation flags",Has(M(vis,"AlignToPalm"),"EnsurePresentation")&&Has(M(vis,"EnsurePresentation"),"SetParent")&&Has(M(vis,"EnsurePresentation"),"ApplyPresentationFlags"));
+        check("Visual alignment repairs parenting and presentation flags",Has(M(vis,"AlignToPalm"),"EnsurePresentation")&&Has(M(vis,"EnsurePresentation"),"Attach")&&Has(M(vis,"Attach"),"SetParent")&&Has(M(vis,"EnsurePresentation"),"ApplyPresentationFlags"));
         check("Presentation uses actual primary layer without changing camera mask",Has(ctor,"get_layer")&&!vis.Methods.SelectMany(Calls).Any(m=>m.Name=="set_cullingMask"));
         check("Native LOD child active/enabled flags are preserved",!Calls(M(vis,"ApplyPresentationFlags")).Any(m=>m.Name=="set_enabled"));
         check("Pooling restores offhand layers/shadows/offscreen flags",new[]{"set_layer","set_forceRenderingOff","set_shadowCastingMode","set_updateWhenOffscreen"}.All(n=>Has(M(vis,"Restore"),n)));

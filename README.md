@@ -44,11 +44,11 @@ Fika. When Fika 2.4.x is installed, DualWield starts its co-op support by itself
 pistol in your left hand, its shots, ammunition, chamber, malfunctions and fire mode, also after
 a reconnect, and left-pistol damage counts as for any shot.
 
-- **Every game client in the raid needs the same DualWield version**: each player and a Fika
-  headless client. Install the whole ZIP on each of them. The SPT server needs DualWield's server
-  mod (`SPT_Runtime\user\mods\DualWieldLab-DualHolster`, from the same ZIP) and nothing else.
-  A client without DualWield cannot read inventories that use the left holster, and Fika drops
-  other network messages that arrive together with DualWield's.
+- **Every game client in the raid needs the same DualWield version**, including a Fika headless
+  client: install the whole ZIP on each. The SPT server needs only DualWield's server mod
+  (`SPT_Runtime\user\mods\DualWieldLab-DualHolster`, in the same ZIP). A client without DualWield
+  cannot read inventories that use the left holster; a client with another DualWield version
+  keeps playing normally but does not see left pistols.
 - Fika's server can refuse clients without DualWield. In
   `SPT_Runtime\user\mods\fika-server\assets\configs\fika.jsonc`, add the plugin ids to the
   `required` list under `client` → `mods` (keep entries already there) and restart the server:
@@ -83,7 +83,23 @@ mouse button) and press the same key.
 | `Alt+Click` a pistol | Equip it; if the right holster is taken it goes into the left one. |
 
 `Mouse4`, `Alt+V`, `Alt+R` and `Alt+B` can be changed with the BepInEx configuration manager
-(`F12`); see [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+(`F12`); see [docs/CONFIGURATION.md](https://github.com/itsRipper/DualWield/blob/main/docs/CONFIGURATION.md).
+
+## Arcade Mode
+
+An optional control scheme for classic akimbo play. Set `Controls` → `Mode` to `Arcade` in the
+configuration manager (`F12`); it takes effect at once, and `Classic` (the default) is unchanged.
+
+| Input | Action |
+|---|---|
+| Left mouse button | Fire both pistols in turn. Held, full-auto pistols keep alternating; an empty or jammed pistol is skipped. |
+| Right mouse button | Focus: both pistols come together in front of you, aimed at the crosshair, with calmer sway and a slight zoom. Gap, distance and height are adjustable (see [configuration](https://github.com/itsRipper/DualWield/blob/main/docs/CONFIGURATION.md)). |
+| `T` | Toggle the lights and lasers of both pistols (`Mouse4+T`: left only). |
+| `R` | Reload both pistols in one action. A pistol that is full, jammed or has no spare magazine is skipped. |
+| `L` | Examine both pistols at once. |
+
+`Mouse4` and the other shortcuts work as in Classic Mode, so `Mouse4+R` still reloads only the
+left pistol.
 
 ## Uninstalling
 
@@ -97,7 +113,7 @@ Deleting the files alone leaves profiles that no longer load. Migrate first:
 
 Left-holster pistols move to the empty holster or a free stash cell. If a profile cannot be
 migrated, for example because the stash is full, nothing in it changes and the server says so.
-Details: [docs/UNINSTALL.md](docs/UNINSTALL.md).
+Details: [docs/UNINSTALL.md](https://github.com/itsRipper/DualWield/blob/main/docs/UNINSTALL.md).
 
 ## Known issues and work in progress
 
@@ -106,15 +122,18 @@ Details: [docs/UNINSTALL.md](docs/UNINSTALL.md).
   or the left pistol's shell ejection (the results are synchronised). During your right pistol's
   reload or checks, your left pistol briefly disappears for them. Joining a raid that has already
   started is not supported by Fika; reconnecting is.
+- In Fika raids other players see the lights and lasers of your right pistol, not those of the left one.
 - Only magazine-fed pistols are supported. Revolvers and other weapon types are not, and
-  DualWield tells you when it refuses a pistol. Revolver support is planned for v1.3.0.
+  DualWield tells you when it refuses a pistol. Revolver support is planned.
 - The left pistol can show a round in an empty chamber.
 - The left pistol moves slightly with each right shot.
 - The first draw of a new pair settles into the stance over about 0.2 s.
 - First person only; bots carry an empty left holster.
+- Stance and weapon-position mods (for example Stance Overhaul): reset their pistol position to
+  the default, otherwise the pistols clip into each other or into the hands.
 
 ## Building and licence
 
-See [docs/BUILDING.md](docs/BUILDING.md). DualWield by ItsRipper is released under the
+See [docs/BUILDING.md](https://github.com/itsRipper/DualWield/blob/main/docs/BUILDING.md). DualWield by ItsRipper is released under the
 [MIT License](LICENSE); see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). It is a fan-made
 mod, not affiliated with Battlestate Games or the SPT team.

@@ -16,7 +16,7 @@ internal static class LeftArmIsolationChecks
             Calls(target, "TransformPoint") && target.Body.Instructions.Any(i => i.Operand is FieldReference f && f.Name == "_shoulderParent")
             && Calls(M("NativeArmRetarget", "CaptureNativePose"), "InverseTransformPoint") && !Calls(target, "InverseTransformPoint"));
         check("The left mirrors the right arm without EFT's procedural recoil on the right weapon root (no timed hold)",
-            Calls(M("NativeArmRetarget", "CaptureNativePose"), "PrimaryRecoil") && Calls(M("NativeArmRetarget", "PrimaryRecoil"), "TryGet")
+            Calls(M("NativeArmRetarget", "CaptureNativePose"), "TryPrimaryRecoilUndo") && Calls(M("NativeArmRetarget", "TryPrimaryRecoilUndo"), "TryGet")
             && !pt["DualWieldLab.OffhandHandPose"].Fields.Any(f => f.Name == "PrimaryRecoilHoldSeconds")
             && pt["DualWieldLab.NativeArmRetarget"].Fields.Any(f => f.Name == "ReleaseSeconds"));
         check("The recoil is sampled when EFT applies it, not after a mid-frame shot changed it",

@@ -7,10 +7,9 @@ namespace DualWieldLab.Fika;
 // same protocol version; a packet of another version is read completely and then ignored.
 internal static class DualWieldProtocol
 {
-    internal const byte Version = 2;
+    internal const byte Version = 3;
 }
 
-// The owner's left-pistol snapshot, with the shot that produced it when there was one.
 internal struct DualWieldStatePacket : INetSerializable
 {
     public byte Version;
@@ -73,8 +72,6 @@ internal struct DualWieldStatePacket : INetSerializable
     private static Vector3 GetVector(NetDataReader reader) => new Vector3(reader.GetFloat(), reader.GetFloat(), reader.GetFloat());
 }
 
-// Sent by a peer when its raid starts (also after a reconnect): every owner answers with its
-// current snapshot.
 internal struct DualWieldStateRequestPacket : INetSerializable
 {
     public byte Version;

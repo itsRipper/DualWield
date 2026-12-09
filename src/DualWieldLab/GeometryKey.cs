@@ -3,13 +3,11 @@ using System.Globalization;
 
 namespace DualWieldLab;
 
-// Identity of an assembled pistol for the pose caches: template plus attachment tree, so a changed
-// grip or sight is sampled afresh. The magazine is excluded; it changes per reload and moves nothing.
+// The magazine is excluded: it changes per reload and moves nothing.
 internal static class GeometryKey
 {
     internal const string MagazineSlot = "mod_magazine";
 
-    // attachments: "slot=template" for every installed mod, in the weapon's own slot order.
     internal static string Compose(string templateId, IReadOnlyList<string> attachments)
     {
         unchecked

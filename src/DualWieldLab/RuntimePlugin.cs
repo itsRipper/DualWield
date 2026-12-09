@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-[BepInPlugin(Id, "DualWield", "1.2.0")]
+[BepInPlugin(Id, "DualWield", "1.3.0")]
 [BepInIncompatibility(LegacyId)]
 public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
 {
@@ -35,13 +35,14 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
     private OffhandNativeAction? _offhandAction;
     private readonly Quaternion[] _holsterPose = new Quaternion[20];
     private bool _holsterPoseCaptured, _offhandMechanicsSynced, _offhandReloadSprinting, _offhandReturnWaitsForSprint;
-    // Native two-handed weapon checks (magazine, chamber, examine) on the right pistol.
     private enum InspectPhase { None, Holstering, Native, Drawing }
     private InspectPhase _inspect;
     private ECommand _inspectCommand;
     private float _inspectSince;
     private bool _inspectSeen, _inspectStepDone;
+    private bool _inspectMirrored;
     private readonly PresentationFrameGate _inspectDone = new PresentationFrameGate();
+    private readonly ArcadeExamine _arcadeExamine = new ArcadeExamine();
     private HolsterAutoPairing _holsterPairing = null!;
     private float _drawStarted;
     private WeaponPrefab? _prefab;
@@ -57,8 +58,7 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
     private readonly PresentationFrameGate _recoverPresented = new PresentationFrameGate();
     private bool ReloadVisualTransition => _preparingReload.HasValue || _recoveringReload;
     private bool WeaponActionBusy => _offhandReload != null || _reloadService?.Active == true || ReloadVisualTransition || _reloadReturn.Active
-        || _inspect != InspectPhase.None || _offhandAction != null;
-    // Also covers the paired draw and holster: no weapon action or shot until both are ready.
+        || _inspect != InspectPhase.None || _offhandAction != null || _arcadeLeftMagazine != null || _arcadeReload != null;
     private bool ReloadBusy => WeaponActionBusy || _transition.Active;
     private readonly DualTransition _transition = new DualTransition();
     private PlayerOwner? PairOwner => _input?.Owner ?? _transition.DrawOwner;
@@ -94,6 +94,7 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
     private bool _dualAiming;
     private PistolAnimationState? _animation;
     private PistolAnimationProfile _animationProfile;
+    private OffhandRecoil? _offhandRecoil;
     private int _collisionMask;
     private bool _faulted;
     private readonly HashSet<string> _compatibilityNotices = new HashSet<string>();
@@ -152,18 +153,20 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
             _harmony.Patch(AccessTools.Method(typeof(Player), nameof(Player.ComplexUpdate)), prefix: new HarmonyMethod(typeof(RuntimePlugin), nameof(BeforeNativeFrame)));
             _harmony.Patch(AccessTools.Method(typeof(Player), nameof(Player.OnMakingShot)), prefix: new HarmonyMethod(typeof(RuntimePlugin), nameof(BeforeMakingShot)));
             _harmony.Patch(AccessTools.Method(typeof(Player), nameof(Player.ComplexLateUpdate)),
-                prefix: new HarmonyMethod(typeof(RuntimePlugin), nameof(BeforeNativeFrame)),
-                postfix: new HarmonyMethod(typeof(RuntimePlugin), nameof(AfterVisualPass)));
+                prefix: new HarmonyMethod(typeof(RuntimePlugin), nameof(BeforeLateFrame)),
+                postfix: new HarmonyMethod(typeof(RuntimePlugin), nameof(AfterLateFrame)));
+            _harmony.Patch(AccessTools.Method(typeof(EFT.Animations.ProceduralWeaponAnimation), nameof(EFT.Animations.ProceduralWeaponAnimation.ApplyPosition)),
+                postfix: new HarmonyMethod(typeof(RuntimePlugin), nameof(AfterApplyPosition)));
             _harmony.Patch(AccessTools.Method(typeof(EFT.Animations.ProceduralWeaponAnimation), nameof(EFT.Animations.ProceduralWeaponAnimation.ApplyComplexRotation)),
                 postfix: new HarmonyMethod(typeof(RuntimePlugin), nameof(AfterRecoilApplied)));
+            _harmony.Patch(AccessTools.Method(typeof(EFT.Animations.NewRecoil.NewRecoilShotEffect), nameof(EFT.Animations.NewRecoil.NewRecoilShotEffect.FixedUpdate)),
+                postfix: new HarmonyMethod(typeof(RuntimePlugin), nameof(AfterRecoilStep)));
             DamageDiagnostics.Install(_harmony);
             RemoteDualPistols.Install(_harmony);
             DualWieldNetwork.Log = Logger.LogWarning;
             RemoteDualPistols.Log = LogDiagnostic;
             GameWorld.OnDispose += OnWorldDisposed;
             _patchesReady = true;
-            // In a Fika raid the pair needs the network integration (DualWieldLab.Fika.dll), which
-            // Start loads once Fika is loaded; TryPair checks it when a pair is made.
             Logger.LogInfo("DualWield active for EFT " + SupportedGame.Running() + ".");
         }
         catch (Exception e)
@@ -176,6 +179,17 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
 
     private static void AfterRecoilApplied(EFT.Animations.ProceduralWeaponAnimation __instance) => PrimaryRecoilSample.Record(__instance);
 
+    private static void AfterRecoilStep(EFT.Animations.NewRecoil.NewRecoilShotEffect __instance, float deltaTime)
+    {
+        RuntimePlugin? self = Instance;
+        OffhandRecoil? recoil = self?._offhandRecoil;
+        if (recoil == null || !ReferenceEquals(__instance, recoil.Source)) return;
+        recoil.Step(deltaTime, self!.LeftAutomaticHeld());
+    }
+
+    private float _leftAutomaticUntil;
+    private bool LeftAutomaticHeld() => Time.time < _leftAutomaticUntil;
+
     private ReloadClip? LoadClip(string name)
     {
         try { return ReloadClip.LoadEmbedded(name); }
@@ -185,7 +199,6 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
     private void Patch(Type type, string name, string prefix)
         => _harmony!.Patch(AccessTools.Method(type, name), prefix: new HarmonyMethod(typeof(RuntimePlugin), prefix));
 
-    // Not reached when Awake disabled the plugin (unsupported game, failed patches).
     private void Start() => FikaIntegrationLoader.TryStart(gameObject, Logger);
 
     private static bool HasFika() => NetworkSessionPolicy.IsFikaLoaded(BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey);
@@ -201,9 +214,8 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
         if (Instance?._player == __instance) Instance.Unpair("Player/controller transition");
     }
 
-    // Native weapon switch: EFT plays the hide animation, then destroys the controller. A pair
-    // with no weapon action in progress is kept through the hide so both pistols lower
-    // together; DestroyController releases it.
+    // Native weapon switch: EFT plays the hide animation, then destroys the controller. A pair with no weapon action in
+    // progress is kept through the hide so both pistols lower together.
     private static void BeforeDropController(Player __instance, bool fastDrop)
     {
         var self = Instance;
@@ -220,8 +232,6 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
             if (__instance.IsYourPlayer && self._player == null) self._holsterPairing.OnInventoryClosed(__instance);
             return;
         }
-        // Inventory suspends the pair: the presentation is released (the native UI may move
-        // items) and the exact pair is re-validated and rebuilt when the inventory closes.
         if (self._servicePlayer == __instance)
         {
             self._holsterPairing.RememberPairForInventory(__instance, self._serviceOwner, self._returnMain, self._returnOffhand);
@@ -274,7 +284,6 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
         DualWieldNetwork.ResetLocal();
     }
 
-    // The left pistol as other machines need it (DualWieldNetwork): published on change only.
     private void PublishNetworkState()
     {
         if (!DualWieldNetwork.HasSubscribers) return;
@@ -294,6 +303,7 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
         _holsterPairing.Reset();
         CancelReload(reason);
         Unpair(reason);
+        _arcadeLeftMagazine = null;
         _cooldowns.Clear();
         _compatibilityNotices.Clear();
         _quarantine.Clear();
@@ -305,7 +315,6 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
         _faulted = !_patchesReady;
     }
 
-    // An action did nothing and the player should know why: EFT's own notification.
     private void Notify(string message)
     {
         LogDiagnostic("DW_NOTICE " + message);
@@ -313,13 +322,14 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
         catch (Exception e) { Logger.LogWarning("Notification failed: " + e.Message + " (" + message + ")"); }
     }
 
-    // Progress of an action the player can already see; diagnostics only.
     private void SetStatus(string message) => LogDiagnostic("DW_STATUS " + message);
 
     private void Update()
     {
-        // Observe one cached task state; no inventory/hierarchy polling.
         ObserveOffhandMagazineReload();
+        ObserveArcadeLeftMagazine();
+        ObserveControlMode();
+        UpdateArcadeFocus();
         AdvanceOffhandReload();
         PlayPendingSelectorSound();
         PublishNetworkState();
@@ -372,20 +382,27 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
         if (_reloadService != null && !_reloadService.Active && !_reloadReturn.Active)
         {
             ReleaseReloadPresentation();
+            ReleaseArcadeHold();
             _reloadService = null; _servicePlayer = null; _serviceOwner = null;
         }
         if (ReloadVisualTransition)
         {
+            if (_recoveringReload) _arcadeLowering?.Advance(Time.deltaTime);
             if (_player == null || _input == null || !PairedInput.AllowsGameplay(_input.Owner)
                 || _player.IsSprintEnabled || PairedStopReason() != null || !ReloadAddressesMatch())
             { CancelReload("Reload visual transition interrupted; native ownership retained."); return; }
             StopPrimaryTrigger(); StopOffhandTrigger();
             if (_settings.PairShortcut.Value.IsDown() && BeginShortcut(_input.Owner))
             { Unpair("Manual unpair during reload handover"); return; }
-            if (_preparingReload.HasValue && _preparePresented.Ready(Time.frameCount)) StartPreparedReload();
+            if (_preparingReload.HasValue && _preparePresented.Ready(Time.frameCount))
+            {
+                if (_arcadeReload != null) AdvanceArcadeReload(_arcadeReload);
+                else StartPreparedReload();
+            }
             else if (_recoveringReload && _recoverPresented.Ready(Time.frameCount))
             {
                 ReleaseReloadPresentation();
+                ReleaseArcadeLowering();
                 _reloadReturn.PresentationFinished();
             }
             return;
@@ -431,11 +448,14 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
             if (_transition.DrawPending || _player == null) return;
         }
         bool gameplay = _ownerInputAdmitted && PairedInput.AllowsGameplay(_input?.Owner);
-        _trigger.Observe(gameplay, _input?.IsAimHeld() ?? true);
-        if (_secondary != null) _trigger.ObserveMode(WeaponCompatibility.GetTriggerMode(_secondary.SelectedFireMode));
-        UpdatePrimaryTriggerSafety(gameplay);
-        if (!_trigger.Holding || !gameplay) _shot?.ReleaseTrigger();
-        // Only fixed references and state predicates while paired. No object or inventory scans.
+        if (_arcadeActive) { ObserveArcadeTrigger(gameplay); ApplyLeftTactical(); }
+        else
+        {
+            _trigger.Observe(gameplay, _input?.IsAimHeld() ?? true);
+            if (_secondary != null) _trigger.ObserveMode(WeaponCompatibility.GetTriggerMode(_secondary.SelectedFireMode));
+            UpdatePrimaryTriggerSafety(gameplay);
+            if (!_trigger.Holding || !gameplay) _shot?.ReleaseTrigger();
+        }
         string? stopReason = PairedStopReason();
         if (stopReason != null)
         {
@@ -445,9 +465,12 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
         AdvanceInspection();
         AdvanceOffhandService();
         if (_player == null) return;
+        AdvanceArcadeLowering();
+        if (_player == null) return;
         _dualAiming = _settings.ReadyAim.Value;
         _animation?.Step(Time.deltaTime, _dualAiming, _player.IsSprintEnabled);
-        if (_secondary != null)
+        if (_arcadeActive) TickArcadeFire(gameplay);
+        else if (_secondary != null)
         {
             _cooldowns.TryGetValue(_secondary, out double deadline);
             if (_trigger.ClaimRepeat(Time.frameCount, gameplay, _input?.IsAimHeld() ?? false,
@@ -481,22 +504,31 @@ public sealed partial class RuntimePlugin : BaseUnityPlugin, IPairingHost
 
     private void LateUpdate()
     {
-        // Explicit diagnostics only: sample large user look changes at most 4/s.
         if (_settings.Diagnostics.Value && _player != null && _handPose != null && Time.unscaledTime >= _diagnosticPoseAt)
         {
             Quaternion look = _player.TargetHandsRotation;
             if (Quaternion.Angle(_diagnosticLook, look) >= 15f)
             { _diagnosticLook = look; _diagnosticPoseAt = Time.unscaledTime + .25f; _poseReportPending = true; }
         }
-        // Formatting and logger I/O are deliberately outside FireOnce/TryFire and
-        // the native damage callbacks. Work is bounded, including under overflow.
+        // Formatting and logger I/O stay outside FireOnce/TryFire and the native damage callbacks; work is bounded
+        // under overflow.
         DrainDiagnostics();
     }
 
+    private bool _quitting;
+
+    private void OnApplicationQuit() => _quitting = true;
+
     private void OnDestroy()
     {
-        CancelReload("Plugin unloaded");
-        Unpair("Plugin unloaded");
+        // Closing the game in a raid: Unity destroys objects in no defined order, the left model's animator could
+        // already be gone (NullReferenceException in OffhandHandPose.Restore), and nothing restored here outlives the
+        // process. Unloading the plugin in a running game still restores everything.
+        if (!_quitting)
+        {
+            CancelReload("Plugin unloaded");
+            Unpair("Plugin unloaded");
+        }
         _harmony?.UnpatchSelf();
         GameWorld.OnDispose -= OnWorldDisposed;
         _holsterPairing?.Dispose();

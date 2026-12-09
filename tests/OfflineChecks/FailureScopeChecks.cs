@@ -25,6 +25,9 @@ internal static class FailureScopeChecks
 
         check("A post-mutation shot failure quarantines the pair instead of disabling DualWield",
             Calls(M(runtime, "TryFire")).Any(c => c.Name == "QuarantinePair") && !WritesField(M(runtime, "TryFire"), "_faulted"));
+        check("An unknown Arcade left-magazine outcome quarantines the pair instead of disabling DualWield",
+            new[] { "AdvanceArcadeReload", "AdvanceArcadeLowering", "ObserveArcadeLeftMagazine" }.All(n => Calls(M(runtime, n)).Any(c => c.Name == "QuarantineUncertainArcadeSwap") && !WritesField(M(runtime, n), "_faulted"))
+            && Calls(M(runtime, "QuarantineUncertainArcadeSwap")).Any(c => c.Name == "Add" && c.DeclaringType.Name == "PairQuarantine"));
         check("Pairing refuses a quarantined pair", Calls(M(runtime, "TryPair")).Any(c => c.Name == "Contains" && c.DeclaringType.Name == "PairQuarantine"));
         check("The raid end clears the quarantine", Calls(M(runtime, "EndSession")).Any(c => c.Name == "Clear" && c.DeclaringType.Name == "PairQuarantine"));
 

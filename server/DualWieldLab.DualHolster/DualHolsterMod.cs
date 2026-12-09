@@ -24,7 +24,7 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "DualWield dual holster";
     public string Author { get; init; } = "ItsRipper";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.2.0");
+    public SemanticVersioning.Version Version { get; init; } = new("1.3.0");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.0");
     public List<string>? Incompatibilities { get; init; }
     public Dictionary<string, SemanticVersioning.Range>? ModDependencies { get; init; }
@@ -44,12 +44,8 @@ internal sealed record DualHolsterConfig(bool UninstallMigration)
     }
 }
 
-// After profiles load (SaveCallbacks) and before any client fetches the item templates.
-// Normal mode: append the left holster slot and correct its death rule. Uninstall mode: migrate
-// each profile (LeftHolster.MigrateProfile); the slot is withheld only once no profile still
-// uses it, so a profile is never left referring to a missing slot.
-// A Scav's post-raid inventory is kept until the transfer screen finishes; if the game closed
-// before that (or during a map transit), it can still hold a left-holster pistol.
+// A Scav's post-raid inventory is kept until the transfer screen finishes, so it can still hold a left-holster pistol
+// if the game closed before.
 [Injectable(TypePriority = OnLoadOrder.SaveCallbacks + 1)]
 public sealed class DualHolsterLoader(
     TemplateTable templates,

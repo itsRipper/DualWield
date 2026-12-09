@@ -1,18 +1,19 @@
 using System;
 using EFT;
 using EFT.InputSystem;
+using EFT.InventoryLogic;
 using UnityEngine;
+using NVector3 = System.Numerics.Vector3;
+using static DualWieldLab.NumericsConversion;
 
 namespace DualWieldLab;
 
 public sealed partial class RuntimePlugin
 {
-    // Left pistol offset (right Weapon_root frame) for the frames before the live arm pose exists.
     private static readonly Vector3 HipStanceOffset = new Vector3(-0.30f, 0f, 0f);
     private static readonly Vector3 AimStanceOffset = new Vector3(-0.22f, 0f, 0.04f);
     private int _reportedHoldRejections;
 
-    // Native malfunction identification and repair use both hands as the checks do.
     private static bool IsTwoHandedUtility(Player.FirearmController controller)
         => controller.CurrentOperation is Player.FirearmController.ExamineMalfunctionTypeOperation
             || controller.CurrentOperation is Player.FirearmController.RepairMalfunction
@@ -20,20 +21,56 @@ public sealed partial class RuntimePlugin
             && utility._utilityOperationType != Player.FirearmController.UtilityOperation.EUtilityType.None
             && utility._utilityOperationType != Player.FirearmController.UtilityOperation.EUtilityType.CheckFireMode);
 
-    // Native magazine/chamber checks animate the magazine along the native LEFT-hand IK path,
-    // and UtilityOperation derives from Idling, so an "is Idling" pose gate keeps mirroring the
-    // right arm onto the left (a floating magazine). The left arm is returned to native here.
-    private void BeginInspection(ECommand command)
+    private void BeginInspectionCommand(ECommand command)
+    {
+        if (_arcadeActive && command == ECommand.ExamineWeapon) BeginArcadeExamine(leftOnly: false);
+        else BeginInspection(command);
+    }
+
+    private void BeginArcadeExamine(bool leftOnly)
+    {
+        if (_primary == null || _secondary == null) return;
+        bool rightJammed = _primary.Item.MalfState.State != Weapon.EMalfunctionState.None;
+        bool leftJammed = _secondary.MalfState.State != Weapon.EMalfunctionState.None;
+        ExaminePlan plan = leftOnly ? (leftJammed ? ExaminePlan.LeftNative : ExaminePlan.Mirrored)
+            : ArcadeExamine.Choose(rightJammed, leftJammed);
+        LogDiagnostic("DW_INSPECT step=arcade plan=" + plan + " right_malfunction=" + _primary.Item.MalfState.State
+            + " left_malfunction=" + _secondary.MalfState.State);
+        if (plan == ExaminePlan.LeftNative) { BeginOffhandService(OffhandShotContext.NativeCheck.Examine); return; }
+        // Pending before the right examine starts: without holster/draw clips it can end within this call.
+        _arcadeExamine.Begin(plan == ExaminePlan.RightThenLeft);
+        if (!BeginInspection(ECommand.ExamineWeapon, mirrored: plan == ExaminePlan.Mirrored)) _arcadeExamine.Cancel();
+    }
+
+    private void ContinueArcadeExamine()
+    {
+        if (!_arcadeExamine.TakeLeft(_player != null, _arcadeActive)) return;
+        LogDiagnostic("DW_INSPECT step=arcade_left");
+        BeginOffhandService(OffhandShotContext.NativeCheck.Examine);
+    }
+
+    // Native magazine/chamber checks animate the magazine along the native left-hand IK path and UtilityOperation
+    // derives from Idling, so an "is Idling" pose gate would keep mirroring the right arm onto the left (a floating
+    // magazine): the left arm is returned to native here. mirrored (Arcade examine of two working pistols) keeps the
+    // left pistol in the left hand.
+    private bool BeginInspection(ECommand command, bool mirrored = false)
     {
         if (_player == null || _primary == null || _handPose == null || _visualRig == null
             || _primary.CurrentOperation is not Player.FirearmController.Idling || IsTwoHandedUtility(_primary)
-            || _primary.IsTriggerPressed) return;
+            || _primary.IsTriggerPressed) return false;
         StopPrimaryTrigger(); StopOffhandTrigger();
         _inspectCommand = command;
         _inspectSince = Time.unscaledTime;
         _inspectSeen = _inspectStepDone = false;
         _inspectDone.Reset();
         _holsterPoseCaptured = false;
+        _inspectMirrored = mirrored;
+        if (mirrored)
+        {
+            LogDiagnostic("DW_INSPECT step=mirrored command=" + command);
+            StartNativeInspection();
+            return true;
+        }
         bool holstering;
         try { holstering = _handPose.BeginPresentationAction(false, _handoffClip?.Constant("holster_rate", 1f) ?? 1f); }
         catch (Exception e) { Logger.LogWarning("Offhand holster for native check unavailable: " + e.Message); holstering = false; }
@@ -41,11 +78,12 @@ public sealed partial class RuntimePlugin
         LogDiagnostic("DW_INSPECT step=holster command=" + command + " native_holster=" + holstering);
         if (holstering) _shot?.PlayHandlingSound("SndHolster");
         else StartNativeInspection();
+        return true;
     }
 
     private void StartNativeInspection()
     {
-        _visualRig?.SetPresentationVisible(false);
+        if (!_inspectMirrored) _visualRig?.SetPresentationVisible(false);
         _inspect = InspectPhase.Native;
         _inspectSince = Time.unscaledTime;
         bool started = false;
@@ -62,7 +100,7 @@ public sealed partial class RuntimePlugin
 
     private void BeginInspectionDraw()
     {
-        if (_handPose == null) { EndInspection(); return; }
+        if (_handPose == null || _inspectMirrored) { EndInspection(); return; }
         _inspect = InspectPhase.Drawing;
         _inspectStepDone = false;
         _drawStarted = Time.unscaledTime;
@@ -82,18 +120,17 @@ public sealed partial class RuntimePlugin
             _visualRig?.RestoreReadyGrip();
             _visualRig?.SetPresentationVisible(true);
             _inspect = InspectPhase.None;
+            _inspectMirrored = false;
             LogDiagnostic("DW_INSPECT step=complete paired=" + (_player != null));
         }
+        ContinueArcadeExamine();
     }
 
-    // Update: phase transitions only. Native completion = the utility operation was seen
-    // and the controller has been plainly idle for two native frames.
     private void AdvanceInspection()
     {
         if (_primary == null) return;
         if (_inspect == InspectPhase.None)
         {
-            // A two-handed check started by another native path: release the left arm too.
             if (_handPose != null && IsTwoHandedUtility(_primary))
             {
                 _inspectSeen = true; _inspectStepDone = false;
@@ -117,18 +154,13 @@ public sealed partial class RuntimePlugin
 
     private void StartNativeInspectionObserved()
     {
+        _inspectMirrored = false;
         _visualRig?.SetPresentationVisible(false);
         _inspect = InspectPhase.Native;
         _inspectSince = Time.unscaledTime;
         LogDiagnostic("DW_INSPECT step=native_observed");
     }
 
-    // Left pistol holster/draw around a right-pistol native action (reload, checks), called
-    // from AfterVisualPass after CaptureNativePose. It plays the authored lowering that carries
-    // the right pistol out of view for left actions (R.* of dw_offhand_reload), mirrored onto
-    // the left palm with the gun held by its grip; the native holster/draw clip only times the
-    // transition. A draw starts where the native action left the left hand; during the native
-    // check itself the left arm stays native.
     private void PresentLeftHolster(bool drawing)
     {
         var clip = _visualRig!.NativeClip;
@@ -141,19 +173,7 @@ public sealed partial class RuntimePlugin
         float frame = drawing
             ? Mathf.Lerp(_offhandClip.Marker("draw_start"), _offhandClip.LastFrame, t)
             : _offhandClip.Marker("holstered") * t;
-        Quaternion look = _player != null ? _player.TargetHandsRotation : _handPose.PalmRotation;
-        Quaternion inverseLook = Quaternion.Inverse(look);
-        Vector3 offset = _offhandClip.Vector("R.pos", frame);
-        Quaternion turn = _offhandClip.Rotation("R.rot", frame);
-        Vector3 palm = _handPose.PalmPosition + look * new Vector3(-offset.x, offset.y, offset.z);
-        Quaternion palmRotation = look * new Quaternion(turn.x, -turn.y, -turn.z, turn.w) * inverseLook * _handPose.PalmRotation;
-        clip.Sample();
-        clip.HoldIdle();
-        _visualRig.RestoreReadyGrip();
-        _visualRig.AlignToPalm(palm, palmRotation, default);
-        Vector3 grip = _visualRig.LeftGripPosition;
-        Quaternion gripRotation = _visualRig.LeftGripRotation;
-        bool visible = _offhandClip.Step("R.vis", frame) >= .5f;
+        bool visible = PlaceLeftOnHolsterCurve(clip, frame, out Vector3 grip, out Quaternion gripRotation);
         if (drawing && _handoffClip != null)
         {
             float capture = _handoffClip.Marker("capture_start") + (Time.unscaledTime - _drawStarted) * _handoffClip.Fps;
@@ -167,7 +187,23 @@ public sealed partial class RuntimePlugin
         _handPose.ApplyGripTarget(grip, gripRotation);
     }
 
-    // Fallback for pistols without EFT's IK marker hierarchy or without the authored clip.
+    private bool PlaceLeftOnHolsterCurve(NativeClipRetarget clip, float frame, out Vector3 grip, out Quaternion gripRotation)
+    {
+        Quaternion look = _player != null ? _player.TargetHandsRotation : _handPose!.PalmRotation;
+        Quaternion inverseLook = Quaternion.Inverse(look);
+        Vector3 offset = _offhandClip!.Vector("R.pos", frame);
+        Quaternion turn = _offhandClip.Rotation("R.rot", frame);
+        Vector3 palm = _handPose!.PalmPosition + look * new Vector3(-offset.x, offset.y, offset.z);
+        Quaternion palmRotation = look * new Quaternion(turn.x, -turn.y, -turn.z, turn.w) * inverseLook * _handPose.PalmRotation;
+        clip.Sample();
+        clip.HoldIdle();
+        _visualRig!.RestoreReadyGrip();
+        _visualRig.AlignToPalm(palm, palmRotation, default);
+        grip = _visualRig.LeftGripPosition;
+        gripRotation = _visualRig.LeftGripRotation;
+        return _offhandClip.Step("R.vis", frame) >= .5f;
+    }
+
     private void PresentLeftHolsterRaw(bool drawing)
     {
         if (drawing && _handoffClip != null)
@@ -181,9 +217,20 @@ public sealed partial class RuntimePlugin
         _handPose.ApplyGripTarget(_visualRig.LeftGripPosition, _visualRig.LeftGripRotation);
     }
 
+    private void PresentMirroredExamine()
+    {
+        _handPose!.ApplyRetarget();
+        _visualRig!.AlignToPalm(_handPose.PalmPosition, _handPose.PalmRotation, default);
+        Quaternion look = _player != null ? _player.TargetHandsRotation : Quaternion.identity;
+        _visualRig.AlignToMirroredGun(_handPose.Arms.MirrorCentre(), look, 1f, default, default, RigidPose.Identity);
+        _handPose.ApplyGripTarget(_visualRig.LeftGripPosition, _visualRig.LeftGripRotation);
+        _visualRig.SetPresentationVisible(true);
+    }
+
     private void ApplyInspection()
     {
         if (_handPose == null || _visualRig == null) return;
+        if (_inspect == InspectPhase.Native && _inspectMirrored) { PresentMirroredExamine(); return; }
         if (_inspect == InspectPhase.Native)
         {
             if (_holsterPoseCaptured && _handoffClip != null)
@@ -212,11 +259,13 @@ public sealed partial class RuntimePlugin
         if (self._servicePlayer == __instance && self._reloadReturn.Waiting)
         {
             self._reloadReturn.ObserveNativeFrame(Time.frameCount, self.ReloadNativeReady(out _));
+            self._arcadeHold?.Apply();
             return;
         }
         if (self._servicePlayer == __instance && (self._reloadService?.Active == true || self.ReloadVisualTransition))
         {
             self._handoff?.Apply();
+            self._arcadeHold?.Apply();
             self.ApplyReloadPresentation();
             return;
         }
@@ -229,14 +278,13 @@ public sealed partial class RuntimePlugin
             self._shot?.PumpEvents();
             if (self._offhandAction != null) self._offhandAction.Apply(self._animation?.Sample() ?? default);
             else if (self._inspect != InspectPhase.None) self.ApplyInspection();
+            else if (self._arcadeLowering != null && self._arcadeCarry != null) self.ApplyArcadeLowering();
             else self.AlignModel();
             self._poseRecovery.ObserveValid();
             if (self._handPose?.NativeStateChanged == true && self._settings.Diagnostics.Value)
                 self._poseReportPending = true;
             if (self._reloadReturn.Verifying)
                 self._reloadReturn.ObserveNativeFrame(Time.frameCount, self.ReloadPairedReady(out _));
-            // One diagnostic snapshot at settled ready/lowered transitions,
-            // rather than measuring a transient first frame of the draw.
             int phase = self._animation == null || self._animation.EnterBlend < .999f ? -1
                 : self._animation.LowerBlend > .999f ? 2
                 : self._animation.LowerBlend < .001f ? (self._dualAiming ? 1 : 0) : -1;
@@ -245,8 +293,7 @@ public sealed partial class RuntimePlugin
         }
         catch (NativePoseUnavailableException e)
         {
-            // Capture invalidates the snapshot before throwing, so neither the
-            // visual override nor a shot may reuse partially evaluated geometry.
+            // Capture invalidates the snapshot before throwing, so no shot or visual override reuses partial geometry.
             self._handPose?.BeforeNativePose();
             self.StopOffhandTrigger();
             PresentationRecoveryDecision decision = self._poseRecovery.ObserveUnavailable(Time.frameCount);
@@ -268,17 +315,44 @@ public sealed partial class RuntimePlugin
     private static void BeforeVisualPass(Player __instance)
         => BeforeNativeFrame(__instance);
 
-    private static void BeforeNativeFrame(Player __instance)
+    // Player.ComplexLateUpdate: the late pass. In Player.LateUpdate it runs after EFT's FOV compensation has compressed
+    // the hands along the view (FirstPersonStrategy.ApplyFovAdjustments). When the left pistol hangs under the
+    // compressed weapon instance (OffhandVisualRig.FollowFovCompensation) the visual pass already poses it compressed
+    // like EFT's own; posing again inside the compressed space skews the left arm solve, so that pass is skipped.
+    // The late pass of the fixed-update queue is never compressed.
+    private static void BeforeLateFrame(Player __instance, out bool __state)
+    {
+        __state = Instance?.PosedPassIsCompressed(__instance) == true;
+        if (!__state) BeforeNativeFrame(__instance);
+    }
+
+    private static void AfterLateFrame(Player __instance, bool __state)
+    {
+        if (!__state) AfterVisualPass(__instance);
+    }
+
+    private bool PosedPassIsCompressed(Player player)
+        => player == _player && _visualRig?.FollowFovCompensation == true
+            && Mathf.Abs(player.PlayerBones.Ribcage.Original.localScale.z - 1f) > 1e-4f;
+
+    private static void BeforeNativeFrame(Player __instance) => ApplyBeforeNativeFrame(__instance);
+
+    private static void ApplyBeforeNativeFrame(Player __instance)
     {
         var self = Instance;
         if (self == null) return;
         if (self._player == __instance)
         {
             self._offhandAction?.BeforeNativePose();
+            self._arcadeCarry?.BeforeNativePose();
             self._visualRig?.NativeClip?.BeforeNativePose();
             self._handPose?.BeforeNativePose();
         }
-        if (self._servicePlayer == __instance) self._handoff?.BeforeNativePose();
+        if (self._servicePlayer == __instance)
+        {
+            self._handoff?.BeforeNativePose();
+            self._arcadeHold?.BeforeNativePose();
+        }
     }
 
     private void AlignModel()
@@ -295,14 +369,46 @@ public sealed partial class RuntimePlugin
                 _reportedHoldRejections = _handPose.Arms.HeldTargetRejections;
                 LogDiagnostic("DW_HOLD_REJECTED count=" + _reportedHoldRejections + " right_operation=" + _primary?.CurrentHandsOperationName);
             }
-            // Native draw/holster: the left gun follows the right gun's own animation, mirrored,
-            // and the left palm is put on it (see OffhandVisualRig.AlignToMirroredGun).
-            Vector3 shoulders = (_handPose.Arms.LeftUpperArm.position + _handPose.Arms.RightUpperArm.position) * .5f;
+            Vector3 mirrorCentre = _handPose.Arms.MirrorCentre();
             Quaternion look = _player != null ? _player.TargetHandsRotation : Quaternion.identity;
-            float mirror = _player != null ? _transition.MirrorPlacementWeight(_visualRig) : 0f;
-            _visualRig.AlignToMirroredGun(shoulders, look, mirror);
-            _handPose.ApplyGripTarget(_visualRig.LeftGripPosition, _visualRig.LeftGripRotation);
-            // A native selector or malfunction clip moves the gun; the left palm stays on it.
+            RecoilUndo recoil = _arcadeActive && _handPose.Arms.TryPrimaryRecoilUndo(out Vector3 pivot, out Quaternion undo, out Vector3 offset)
+                ? new RecoilUndo(pivot, undo, offset) : default;
+            float transition = _player != null ? _transition.MirrorPlacementWeight(_visualRig) : 0f;
+            RigidPose kick = LeftRecoilInNode(_visualRig);
+            if (!IsIdentity(kick)) _visualRig.ApplyNodeKick(kick);
+            // The right hand's hold on the right gun, mirrored; read before anything moves the left arm.
+            Vector3 mirroredGunPosition = default;
+            Quaternion mirroredGunRotation = Quaternion.identity;
+            bool mirroredHold = _arcadeActive && _stanceWeight > 0f
+                && _visualRig.MirroredRightGun(mirrorCentre, look, recoil, out mirroredGunPosition, out mirroredGunRotation);
+            var mirroredGun = new RigidPose(ToNumerics(mirroredGunPosition), ToNumerics(mirroredGunRotation));
+            var mirroredPalm = new RigidPose(MirroredRight(_handPose.RightPalm.position, recoil, mirrorCentre, look), ToNumerics(_handPose.PalmRotation));
+            NVector3 mirroredElbow = MirroredRight(_handPose.Arms.RightElbow.position, recoil, mirrorCentre, look);
+            if (HoldLeftForRightSelector(_visualRig, _handPose)) return;
+            Vector3 partnerPosition = default;
+            Quaternion partnerRotation = default;
+            bool partnered = _arcadeActive && _stanceWeight > 0f && TryPartnerPlacement(_visualRig, out partnerPosition, out partnerRotation);
+            if (partnered)
+            {
+                RigidPose kicked = new RigidPose(ToNumerics(partnerPosition), ToNumerics(partnerRotation)) * kick;
+                _visualRig.AlignToPartner(FromNumerics(kicked.Position), FromNumerics(kicked.Rotation), _stanceWeight, pose);
+            }
+            else _visualRig.AlignToMirroredGun(mirrorCentre, look, ArcadeFocus.Clamp01(transition), _arcadeActive ? pose : default, recoil, kick);
+            Vector3 leftGrip = _visualRig.LeftGripPosition;
+            Quaternion leftGripRotation = _visualRig.LeftGripRotation;
+            bool carriedHold = partnered && mirroredHold;
+            Vector3 hand = leftGrip, elbow = default;
+            Quaternion handRotation = leftGripRotation;
+            if (carriedHold)
+            {
+                RigidPose carried = ArmCarry.Hold(mirroredGun, mirroredPalm, WorldPose(_visualRig.LeftNode!));
+                hand = Vector3.Lerp(leftGrip, FromNumerics(carried.Position), _stanceWeight);
+                handRotation = Quaternion.Slerp(leftGripRotation, FromNumerics(carried.Rotation), _stanceWeight);
+                elbow = FromNumerics(mirroredElbow - mirroredPalm.Position) + hand;
+                _handPose.CarryArm(hand, handRotation, elbow);
+            }
+            else _handPose.ApplyGripTarget(leftGrip, leftGripRotation);
+            if (_arcadeActive) RecordSelectorHold(_visualRig, hand, handRotation, elbow, carriedHold);
             var clip = _visualRig.NativeClip;
             bool nativeLeftAction = _handPose.OffhandSelectorActive || _shot?.NativeActionActive == true;
             if (clip != null && nativeLeftAction)
@@ -311,8 +417,17 @@ public sealed partial class RuntimePlugin
                 clip.FollowGun(_handPose.PalmPosition, _handPose.PalmRotation, out Vector3 grip, out Quaternion gripRotation);
                 _handPose.ApplyGripTarget(grip, gripRotation);
             }
-            if (mirror <= 0f && !nativeLeftAction && pose.Recoil < .01f && pose.EnterBlend >= .999f && _player != null)
-                _visualRig.RecordMirrorOffset(shoulders, look);
+            bool hipIdle = transition <= 0f && !partnered && !nativeLeftAction && pose.Recoil < .01f && (_offhandRecoil?.Quiet ?? true) && pose.EnterBlend >= .999f && _player != null
+                && (!_arcadeActive || _stanceWeight <= 0f);
+            if (hipIdle)
+            {
+                _visualRig.RecordMirrorOffset(mirrorCentre, look, recoil);
+                if (_arcadeActive)
+                {
+                    SampleLeftStanceUp(_visualRig);
+                    SampleStanceRest(_visualRig);
+                }
+            }
             return;
         }
         Vector3 stance = Vector3.Lerp(HipStanceOffset, AimStanceOffset, pose.AimBlend);

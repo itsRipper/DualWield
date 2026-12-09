@@ -26,7 +26,7 @@ internal static class WeaponCheckRoutingChecks
         var runtime = pt["DualWieldLab.RuntimePlugin"];
         var hands = M(runtime, "BeforeHandsCommand");
         check("Paired magazine/chamber checks and examine are routed through the left-hand handoff",
-            Has(hands, "IsTwoHandedCheck") && Has(hands, "BeginInspection"));
+            Has(hands, "IsTwoHandedCheck") && Has(hands, "BeginInspectionCommand") && Has(M(runtime, "BeginInspectionCommand"), "BeginInspection"));
         check("Two-handed native utility operations are detected despite deriving from Idling",
             IsInst(M(runtime, "IsTwoHandedUtility"), "UtilityOperation") && Reads(M(runtime, "IsTwoHandedUtility"), "_utilityOperationType"));
         var start = M(runtime, "StartNativeInspection");
@@ -40,7 +40,7 @@ internal static class WeaponCheckRoutingChecks
             && Has(M(runtime, "PresentLeftHolster"), "BlendDrawFromNative"));
         check("Frame pass routes inspection before the ordinary paired alignment",
             Has(M(runtime, "AfterVisualPass"), "ApplyInspection") && Has(M(runtime, "Update"), "AdvanceInspection"));
-        string[] inspection = ["BeginInspection", "StartNativeInspection", "StartNativeInspectionObserved", "BeginInspectionDraw", "EndInspection", "AdvanceInspection", "ApplyInspection"];
+        string[] inspection = ["BeginInspectionCommand", "BeginArcadeExamine", "PresentMirroredExamine", "ContinueArcadeExamine", "BeginInspection", "StartNativeInspection", "StartNativeInspectionObserved", "BeginInspectionDraw", "EndInspection", "AdvanceInspection", "ApplyInspection"];
         string[] forbidden = ["Unpair", "TryRunNetworkTransaction", "Swap", "ApplyToAddress", "Move", "RemoveItem", "SetItemInHands", "SetParent", "set_parent"];
         check("Inspection keeps the pair and never touches inventory or reparents a magazine",
             inspection.All(n => !Calls(M(runtime, n)).Any(c => forbidden.Contains(c.Name))));

@@ -11,6 +11,8 @@
   <ItemGroup>
     <Compile Include="..\..\src\DualWieldLab\ConfigMigration.cs" Link="ConfigMigration.cs" />
     <Compile Include="..\..\src\DualWieldLab\DualWieldSettings.cs" Link="DualWieldSettings.cs" />
+    <Compile Include="..\..\src\DualWieldLab\ArcadeZoomState.cs" Link="ArcadeZoomState.cs" />
+    <Compile Include="..\..\src\DualWieldLab\ArcadeFocus.cs" Link="ArcadeFocus.cs" />
     <Reference Include="BepInEx"><HintPath>$(SptRoot)\BepInEx\core\BepInEx.dll</HintPath></Reference>
     <Reference Include="UnityEngine"><HintPath>$(Managed)\UnityEngine.dll</HintPath></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(Managed)\UnityEngine.CoreModule.dll</HintPath></Reference>

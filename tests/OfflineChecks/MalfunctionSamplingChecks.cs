@@ -21,7 +21,7 @@ internal static class MalfunctionSamplingChecks
         check("Native misfire state uses native StartMalfunction without a second projectile", Has(fire,"SwitchToNativeMalfunction") && Calls(M(context,"SwitchToNativeMalfunction")).Any(c => c.Name == "Start" && c.DeclaringType.Name is "StartMalfunction" or "MalfunctionOperation") && !Calls(M(nt["EFT.Player/FirearmController/StartMalfunction"],"Start")).Any(c => c.Name is "Shot" or "InitiateShot"));
         check("Native failure preserves the three authoritative repair ammo references", new[] {"AmmoToFire","AmmoWillBeLoadedToChamber","MalfunctionedAmmo"}.All(n => fire.Body.Instructions.Any(i => i.Operand is FieldReference f && f.Name == n)));
         check("Native failed feed participates in offhand ammo accounting", fire.Body.Instructions.Any(i => i.Operand is FieldReference f && f.Name == "FedAmmo"));
-        check("No manual ammo count or chamber item rewrite was added", !Calls(fire).Any(c => c.Name is "set_StackObjectsCount" or "set_ContainedItem" or "AddItem" or "PopTo" or "PopToNowhere"));
+        check("No manual ammo count or chamber item rewrite", !Calls(fire).Any(c => c.Name is "set_StackObjectsCount" or "set_ContainedItem" or "AddItem" or "PopTo" or "PopToNowhere"));
         check("Dry empty chamber exits before native inventory mutation", Array.FindIndex(fire.Body.Instructions.ToArray(), i => i.Operand is MethodReference m && m.Name == "Dry") < Array.FindIndex(fire.Body.Instructions.ToArray(), i => i.Operand is MethodReference m && m.Name == "ProcessInventoryOperationsForSingleshotWithMalf"));
         var runtime = pt["DualWieldLab.RuntimePlugin"];
         check("Native malfunction outcome is distinguished from an empty magazine", Has(M(runtime,"TryFire"),"get_Malfunction"));

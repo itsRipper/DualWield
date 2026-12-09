@@ -5,16 +5,12 @@ using EFT.InventoryLogic;
 
 namespace DualWieldLab;
 
-// Native adapter for the pure classification: anything EFT holds as a pistol is a candidate; its
-// mechanism decides whether it can be dual-wielded.
 internal static class WeaponCompatibility
 {
-    // Candidates are offered for pairing, or refused with a reason; others are ignored.
     internal static bool IsCandidate(Item? item) => item is Weapon weapon && GetHandling(weapon) == HandlingClass.Pistol;
 
     internal static bool IsEligible(Weapon? weapon, bool allowMalfunction = false) => GetRefusal(weapon, "Weapon", allowMalfunction) == null;
 
-    // allowMalfunction: a paired pistol keeps its native malfunction and is serviced in place.
     internal static string? GetRefusal(Weapon? weapon, string side, bool allowMalfunction = false)
     {
         if (weapon == null) return side + " is not a firearm";
@@ -31,7 +27,6 @@ internal static class WeaponCompatibility
         }
     }
 
-    // The permanent reason a candidate can never pair: its mechanism.
     internal static string? GetMechanismRefusal(Weapon weapon, string side)
     {
         if (GetHandling(weapon) != HandlingClass.Pistol) return null;
@@ -104,7 +99,6 @@ internal static class WeaponCompatibility
     internal static bool IsAutomaticOperation(Weapon.EFireMode mode)
         => PistolMechanics.IsAutomaticOperation(GetTriggerMode(mode));
 
-    // As AutomaticFireOperation's constructor reads it.
     internal static int GetBurstShotsCount(Weapon weapon) => weapon.GetItemComponent<FireModeComponent>()?.BurstShotsCount ?? 3;
 
     internal static PistolTriggerMode GetTriggerMode(Weapon.EFireMode mode)

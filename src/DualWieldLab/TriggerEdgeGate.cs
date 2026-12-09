@@ -11,13 +11,11 @@ internal sealed class TriggerEdgeGate
     private PistolTriggerMode _mode;
     internal bool Holding => _holding;
 
-    // Held, or a burst still completing after release (AutomaticFireOperation keeps its trigger pressed).
     internal bool Repeating => _holding && (_mode == PistolTriggerMode.FullAutomatic || _burstRemaining > 0);
 
     internal void Observe(bool gameplayAllowed, bool held)
     {
         if (!gameplayAllowed) { _holding = false; _burstRemaining = 0; _awaitRelease = true; return; }
-        // A burst in progress completes after release.
         if (!held && _burstRemaining == 0) { _holding = false; _awaitRelease = false; }
         else if (!held) _awaitRelease = false;
     }
@@ -25,7 +23,6 @@ internal sealed class TriggerEdgeGate
     internal bool ClaimNative(int frame, bool gameplayAllowed)
         => ClaimNative(frame, gameplayAllowed, true, PistolTriggerMode.Single);
 
-    // burstCount: the pistol's native BurstShotsCount; used only for Burst.
     internal bool ClaimNative(int frame, bool gameplayAllowed, bool physicalHeld, PistolTriggerMode mode, int burstCount = 1)
     {
         if (_awaitRelease || _burstRemaining > 0 || !physicalHeld || !PistolMechanics.IsSupportedMode(mode)
@@ -51,7 +48,6 @@ internal sealed class TriggerEdgeGate
         return true;
     }
 
-    // Empty magazine, malfunction, refusal or unpair: a running burst stops with the hold.
     internal void CancelHold() { _holding = false; _burstRemaining = 0; _awaitRelease = true; }
 
     internal bool Claim(int frame, bool gameplayAllowed, bool freshPress)

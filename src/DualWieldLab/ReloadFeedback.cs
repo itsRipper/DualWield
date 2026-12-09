@@ -1,6 +1,5 @@
 namespace DualWieldLab;
 
-// What the player gets when a reload is refused before anything starts.
 internal readonly struct ReloadFeedback
 {
     internal const string RightNoSpare = "No loaded spare magazine for the right pistol in your rig or pockets.";
@@ -16,9 +15,9 @@ internal readonly struct ReloadFeedback
     internal static ReloadFeedback Refused(string refusal)
         => new ReloadFeedback(refusal, IsNoSpare(refusal));
 
-    // Mechanism details go to the log only; the player sees the generic text.
     internal static ReloadFeedback LeftRefused(string refusal)
         => IsNoSpare(refusal) ? Refused(refusal) : new ReloadFeedback(LeftUnavailable, false);
 
-    private static bool IsNoSpare(string refusal) => refusal is RightNoSpare or LeftNoSpare;
+    private static bool IsNoSpare(string refusal)
+        => refusal is RightNoSpare or LeftNoSpare or ArcadeReloadPlan.NoSpare;
 }

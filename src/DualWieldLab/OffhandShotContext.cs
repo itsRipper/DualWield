@@ -12,9 +12,7 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// An isolated native shot context, never installed as Player.HandsController. It deliberately
-// does not run EFT's single-hands Setup/Spawn/Destroy paths; the native magazine-pistol ammo
-// transaction and Shot path are shared.
+// Never installed as Player.HandsController: it does not run EFT's single-hands Setup/Spawn/Destroy paths.
 internal sealed class OffhandShotContext : Player.FirearmController
 {
 
@@ -43,8 +41,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
         return WeaponCompatibility.IsEligible(weapon, allowMalfunction: true);
     }
 
-    // pointOfView: FirstPerson for the local player's own left pistol; ThirdPerson for the left
-    // pistol of an observed player, whose shots are replayed from the network (ReplayRemoteShot).
     internal void Initialize(Player player, Weapon weapon,
         Player.FirearmController primary, WeaponPrefab prefab, Transform fireport,
         EPointOfView pointOfView = EPointOfView.FirstPerson)
@@ -60,8 +56,8 @@ internal sealed class OffhandShotContext : Player.FirearmController
         if (player.HandsController != primary)
             throw new InvalidOperationException("The primary is no longer the active hands controller.");
 
-        // The model owner must assemble with player:null and call Parent(null).
-        // Neither CreateController nor either native Setup method is safe here.
+        // Assemble the model with player:null and call Parent(null); CreateController and both native Setup methods are
+        // unsafe here.
         enabled = false;
         _player = player;
         _item = weapon;
@@ -100,9 +96,9 @@ internal sealed class OffhandShotContext : Player.FirearmController
         float_4 = weapon.TotalShotgunDispersion;
         BallisticsCalculator = primary.BallisticsCalculator;
 
-        // This initializes only the offhand model's effects and controllers.
-        // Do not call PWA.InitWeaponData, PWA.InitTransforms, SetArmsAnimatorCommon,
-        // Firearms.InitStreamingAnimators, or add this as an animation consumer.
+        // Initializes only the offhand model's effects and controllers; PWA.InitWeaponData, PWA.InitTransforms,
+        // SetArmsAnimatorCommon and Firearms.InitStreamingAnimators must not run, nor may this become an animation
+        // consumer.
         Firearms.Player = player;
         Firearms.AfterGetFromPoolInit(player.ProceduralWeaponAnimation, CCV, true);
         Firearms.SetFireport(Fireport);
@@ -115,9 +111,8 @@ internal sealed class OffhandShotContext : Player.FirearmController
         if (!PrefabRequirements.LoopTailAvailable(sourceSound.Non_auto, sourceSound.Body != null, sourceSound.Tail != null,
             sourceSound.BodySilenced != null, sourceSound.TailSilenced != null))
             throw new InvalidOperationException("The native loop-based pistol audio has no release-tail bank; refusing before ammunition is consumed.");
-        // A dedicated audio component owns its subscriptions. The pooled model's
-        // component remains uninitialized and can be returned without leaking a
-        // bridge to this temporary context.
+        // A dedicated audio component owns its subscriptions; the pooled model's one stays uninitialised so it cannot
+        // leak a bridge to this context.
         _ownedSound = gameObject.AddComponent<OffhandSoundPlayer>();
         _weaponSoundPlayer = _ownedSound;
         _weaponSoundPlayer.Body = sourceSound.Body;
@@ -127,18 +122,14 @@ internal sealed class OffhandShotContext : Player.FirearmController
         _weaponSoundPlayer.TailSilenced = sourceSound.TailSilenced;
         _weaponSoundPlayer.DoubletSilenced = sourceSound.DoubletSilenced;
         _weaponSoundPlayer.Non_auto = sourceSound.Non_auto;
-        // The weapon's own handling banks (SndMagOut, SndSlideIn, ...) for reload events.
         _weaponSoundPlayer.MainSounds = sourceSound.MainSounds;
         _weaponSoundPlayer.AdditionalSounds = sourceSound.AdditionalSounds;
         _weaponSoundPlayer.Init(this, CurrentFireport, player);
-        // The left pistol's own suppressor selects its own native silenced banks.
         _weaponSoundPlayer.IsSilenced = IsSilenced;
 
-        // Native setup ends with this logger; InitiateOperation traces every state change
-        // through it and throws when it is missing.
+        // InitiateOperation traces every state change through this logger and throws when it is missing.
         Logger = new HandsControllerLogger(LoggerMode.Add, this);
         _shotOperation = new FireOperationBase(this);
-        // A pistol paired while malfunctioned shows the state native StartMalfunction leaves.
         if (weapon.MalfState.State != Weapon.EMalfunctionState.None)
         {
             _firearmsAnimator.SetLayerWeight(FirearmsAnimator.MALFUNCTION_LAYER_INDEX, 1);
@@ -176,8 +167,7 @@ internal sealed class OffhandShotContext : Player.FirearmController
         int expectedProjectiles = ShotAccounting.ExpectedProjectiles(ammo.ProjectileCount, ammo.InitialSpeed);
         if (expectedProjectiles == 0)
             throw new InvalidOperationException("Only live projectile ammunition is supported; no ammunition consumed.");
-        // EFT's firing routine ignores the chamber removal return value.
-        // Validate it before handing control to that routine.
+        // EFT's firing routine ignores the chamber removal result, so validate it first.
         if (!chamber.RemoveItem(simulate: true).Succeeded)
             throw new InvalidOperationException("Native chamber removal preflight failed.");
 
@@ -200,8 +190,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
 
             if (malfunction != Weapon.EMalfunctionState.None)
             {
-                // Preserve the payload expected by native equip/repair. Selection,
-                // chamber removal and feed handling above are entirely native.
                 Item.MalfState.State = malfunction;
                 Item.MalfState.LastMalfunctionTime = GameHelper.PastTime;
                 Item.MalfState.AmmoToFire = shot.AmmoToFire;
@@ -213,8 +201,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
                 _player.InventoryController.ExamineMalfunction(Item, clearRest: true);
                 if (malfunction == Weapon.EMalfunctionState.Misfire)
                 {
-                    // Native Start restores the unspent misfire round flag and
-                    // invokes ShotMisfired; it emits no projectile.
                     SwitchToNativeMalfunction(malfunction);
                     ReleaseTrigger();
                     if (diagnosticsEnabled) _metrics.CompletedTicks = Stopwatch.GetTimestamp();
@@ -225,9 +211,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
                 }
             }
 
-            // Native Shot applies this weapon's wear/heat, spread, real projectiles,
-            // weapon identity, muzzle effects, statistics, and its own sound player.
-            // No primary fields or inventory items are temporarily replaced.
             IsTriggerPressed = true;
             if (diagnosticsEnabled) _metrics.NativeShotStartTicks = Stopwatch.GetTimestamp();
             Shot(Item, shot.AmmoToFire, 0);
@@ -238,7 +221,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
             int finalOffhand = LiveAmmo(Item);
             if (finalPrimary != primaryBefore || finalOffhand != offhandBefore - expectedDelta)
                 throw new InvalidOperationException("Post-shot ammo invariant failed; stop and inspect the audit.");
-            // Jam, feed and slide failures follow the fired round, as in native FireOperation.
             if (malfunction != Weapon.EMalfunctionState.None) SwitchToNativeMalfunction(malfunction);
             if (diagnosticsEnabled) _metrics.CompletedTicks = Stopwatch.GetTimestamp();
             return new OffhandShotResult(true, primaryBefore, finalPrimary,
@@ -248,14 +230,13 @@ internal sealed class OffhandShotContext : Player.FirearmController
         }
         catch
         {
-            // Consumption may already have occurred. Retrying could duplicate a
-            // projectile or consume another round. The owner must deactivate.
+            // Consumption may already have happened: retrying could duplicate a projectile or consume another round.
+            // The owner must deactivate.
             _faulted = MutationStarted;
             throw;
         }
         finally
         {
-            // Native loop audio spans a held burst. Single shots/faults stop.
             if (_faulted || Item.MalfState.State != Weapon.EMalfunctionState.None || !holdAutomaticTrigger) ReleaseTrigger();
             _firing = false;
             _diagnosticsActive = false;
@@ -271,19 +252,14 @@ internal sealed class OffhandShotContext : Player.FirearmController
         Vector3 shotDirection, Vector3 fireportPosition, int chamberIndex, float overheat)
     {
         if (_diagnosticsActive) _metrics.InitiateTicks = Stopwatch.GetTimestamp();
-        // Player.OnMakingShot classifies the AI noise (gun / silencedGun) by
-        // HandsController.IsSilenced, i.e. the right pistol. For this shot it reports the
-        // left pistol's own suppressor, and is restored before anything else can read it.
+        // Player.OnMakingShot classifies AI noise by HandsController.IsSilenced, the right pistol's: report the left's
+        // suppressor for this shot and restore it before anything else reads it.
         bool primarySilenced = _primary.IsSilenced;
         _primary.IsSilenced = IsSilenced;
         try { base.InitiateShot(weapon, ammo, shotPosition, shotDirection, fireportPosition, chamberIndex, overheat); }
         finally { _primary.IsSilenced = primarySilenced; }
     }
 
-    // A shot the owning machine fired with this pistol, shown on an observed player: the same
-    // native InitiateShot an observed hands controller runs for its own replicated shots
-    // (projectile, AI noise, muzzle effects of this model) and the native shot sound. Rounds,
-    // heat and wear come from the owner's state snapshot, never from this replay.
     internal void ReplayRemoteShot(Ammo ammo, Vector3 position, Vector3 direction, float overheat)
     {
         if (!_ready || _faulted || _firing) return;
@@ -310,8 +286,7 @@ internal sealed class OffhandShotContext : Player.FirearmController
     public override void RegisterShot(Item weapon, Shot shot)
     {
         if (_replaying) return;
-        // Native base RegisterShot is empty in the inspected build. This only
-        // observes the already-created projectile; it never creates another.
+        // Native base RegisterShot is empty in the inspected build; this only observes the existing projectile.
         if (!_firing || !ReferenceEquals(weapon, Item) || !ReferenceEquals(shot.Weapon, Item))
             throw new InvalidOperationException("Native projectile weapon attribution did not match the offhand item.");
         _projectileCount++;
@@ -335,9 +310,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
     internal enum NativeCheck { Examine, Chamber, Magazine, Reload, FireMode }
     internal enum NativeCheckResult { Refused, Notified, Started }
 
-    // Native malfunction, examine and check operations run on this context with the left
-    // pistol as Controller.Item. Their animation events come from the left model's own
-    // emitter, which is only drained into this controller while such an operation runs.
     internal bool NativeActionActive => _nativeAction;
     internal float NativeActionSeconds => _nativeAction ? Time.unscaledTime - _nativeStarted : 0f;
     internal string NativeOperationName => CurrentHandsOperation?.GetType().Name ?? "none";
@@ -369,8 +341,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
         InitiateOperation<StartMalfunction>().Start();
     }
 
-    // The same Idling entry points the native input translator calls for L, Shift+T, Alt+T and Alt+B.
-    // Refused: native rules declined. Notified: knowledge/notification only, no animation.
     internal NativeCheckResult TryNativeCheck(NativeCheck check)
     {
         if (!_ready || _faulted || _firing || _nativeAction || check == NativeCheck.Reload) return NativeCheckResult.Refused;
@@ -389,8 +359,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
         return accepted ? NativeCheckResult.Notified : NativeCheckResult.Refused;
     }
 
-    // Events of the left pistol's native magazine reload (FirearmController's OnMagOut,
-    // OnMagHide, OnMagShow, OnMagIn, OnAddAmmoInChamber, bolt catch and OnIdleStart).
     internal interface IReloadEvents
     {
         void MagOut();
@@ -405,9 +373,8 @@ internal sealed class OffhandShotContext : Player.FirearmController
     private IReloadEvents? _reloadEvents;
     internal bool NativeReloadActive => _reloadEvents != null && _nativeAction;
 
-    // ReloadExternalMagOperation.Start's animator calls on the left pistol's own animator,
-    // without that operation: the magazine moves through the backpack-free native
-    // inventory transaction, which the caller synchronises with these events.
+    // ReloadExternalMagOperation.Start's animator calls on the left animator without that operation: the magazine
+    // moves through the native inventory transaction, which the caller synchronises with these events.
     internal bool BeginNativeReload(IReloadEvents events, Magazine? current, Magazine next)
     {
         if (!_ready || _faulted || _firing || _nativeAction || events == null || next == null) return false;
@@ -425,8 +392,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
         return true;
     }
 
-    // Native OnMagPulledOutFromWeapon / OnMagInsertedToWeapon / OnAddAmmoInChamber
-    // animator state for the magazine and chamber the transaction actually produced.
     internal void SetNativeMagazineState(bool inWeapon, Magazine? magazine)
     {
         if (!_ready) return;
@@ -499,8 +464,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
         if (events.IdleStart()) CompleteNativeReload();
     }
 
-    // Native Idling.ChangeFireMode for the left pistol: its own FireModeComponent, its own
-    // animator selector state and the native fire-mode display.
     internal bool ChangeFireModeNative(Weapon.EFireMode mode)
     {
         if (!_ready || _faulted || _firing || _nativeAction) return false;
@@ -508,14 +471,20 @@ internal sealed class OffhandShotContext : Player.FirearmController
         return idle.ChangeFireMode(mode);
     }
 
-    // Native Idling.ShowFireMode: EFT's fire-mode display with the left pistol's mode.
+    // Native SetLightsState of the left pistol's own controller; never an inventory move.
+    internal bool TrySetLights(LightsState[] states)
+    {
+        if (!_ready || _faulted || _firing || _nativeAction) return false;
+        if (!(CurrentHandsOperation is Idling)) ParkedIdle();
+        return SetLightsState(states, force: false, animated: false);
+    }
+
     internal void ShowNativeFireMode()
     {
         if (!_ready || _faulted) return;
         (CurrentHandsOperation as Idling ?? ParkedIdle()).ShowFireMode();
     }
 
-    // Native Idling.SetTriggerPressed on a malfunctioned weapon: no shot; the player is told.
     internal void PressMalfunctionedTrigger()
     {
         if (!_ready || Item.MalfState.State == Weapon.EMalfunctionState.None) return;
@@ -523,10 +492,8 @@ internal sealed class OffhandShotContext : Player.FirearmController
         _player.InventoryController.ExamineMalfunction(Item);
     }
 
-    // Harmony prefix target: native Idling.Start writes the player's shared procedural
-    // weapon animation for the held weapon, so the left pistol only records the state.
-    // Usually reached from inside the emitter's dispatch: the rest of that batch is
-    // dropped and this consumer detaches after the dispatch returns.
+    // Harmony prefix target: native Idling.Start writes the player's shared procedural weapon animation, so the left
+    // pistol only records the state. Usually reached inside the emitter's dispatch: the rest of that batch is dropped.
     internal void ParkIdle(Idling idle, Action? callback)
     {
         idle.State = Player.EOperationState.Executing;
@@ -543,8 +510,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
         if (!_nativeAction) EndNativeAction();
     }
 
-    // A clip whose events never arrive (or an unpair mid-operation) must not strand the
-    // weapon: the operation's own native completion applies the state it committed to.
     internal void FinishNativeAction()
     {
         if (!_nativeAction) return;
@@ -590,7 +555,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
         _reloadEvents = null;
     }
 
-    // Same lookup a native animation OnSound event uses; unknown names are silent.
     internal bool PlayHandlingSound(string eventName)
     {
         if (!_ready || _ownedSound == null) return false;
@@ -599,7 +563,6 @@ internal sealed class OffhandShotContext : Player.FirearmController
         return known;
     }
 
-    // Interrupted handling: return the clip source so a cut-off action stops sounding.
     internal void StopHandlingSounds()
     {
         if (_ready) _ownedSound?.ReleaseClipsSource();
@@ -616,8 +579,7 @@ internal sealed class OffhandShotContext : Player.FirearmController
             _shotOperation = null!;
             try
             {
-                // Detach synchronously before the owner returns the model to its
-                // pool. Unity's deferred Object.Destroy would leave a brief race.
+                // Detach synchronously: Unity's deferred Object.Destroy would race the pool return.
                 _ownedSound?.Shutdown();
             }
             finally
@@ -634,15 +596,14 @@ internal sealed class OffhandShotContext : Player.FirearmController
         DisposeContext();
     }
 
-    // The normal player update loop does not own this context. These overrides
-    // also guard against an external caller invoking inherited hands updates.
+    // The player update loop does not own this context; these overrides also guard against external calls to inherited
+    // hands updates.
     public override void ManualUpdate(float deltaTime) { }
     public override void ManualLateUpdate(float deltaTime) { }
     public override void OnPlayerDead() { DisposeContext(); }
     public override void OnGameSessionEnd() { DisposeContext(); }
 }
 
-// Owns subscriptions independently of the reusable pooled model.
 internal sealed class OffhandSoundPlayer : WeaponSoundPlayer
 {
     private bool _shutdown;
@@ -660,9 +621,8 @@ internal sealed class OffhandSoundPlayer : WeaponSoundPlayer
         }
         finally
         {
-            // Native teardown removes animator and movement-context listeners
-            // and disposes the bridge. Call it exactly once, including when
-            // initialization stopped after creating only part of the bridge.
+            // Native teardown removes animator and movement-context listeners and disposes the bridge; call it exactly
+            // once, even after partial initialisation.
             base.OnDestroy();
         }
     }

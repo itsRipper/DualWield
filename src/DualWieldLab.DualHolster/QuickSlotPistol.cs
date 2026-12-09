@@ -5,10 +5,8 @@ using HarmonyLib;
 
 namespace DualWieldLab.DualHolster;
 
-// Quick slot 1 is FastAccess.BoundCells[Item1], the Holster slot. The pistol key already draws the
-// HOLSTERLEFT pistol when Holster is empty (BeforeSetSlotItem), but the slot view stayed empty.
-// Only the view changes: while Holster is empty it shows HOLSTERLEFT. FastAccess, the bindings
-// and the items themselves are untouched.
+// Quick slot 1 is FastAccess.BoundCells[Item1], the Holster slot: only its view changes, so while Holster is empty it
+// shows HOLSTERLEFT.
 internal static class QuickSlotPistol
 {
     private static readonly AccessTools.FieldRef<QuickSlotView, InventoryController> Controller = AccessTools.FieldRefAccess<QuickSlotView, InventoryController>("InventoryController");
@@ -47,7 +45,6 @@ internal static class QuickSlotPistol
         if (eventArgs.Status == CommandStatus.Succeed) Reevaluate(__instance, eventArgs.From?.Container);
     }
 
-    // Adding to or removing from either holster can change which of the two the slot represents.
     private static void Reevaluate(BoundSlotView view, IContainer? container)
     {
         if (view.BoundIndex != EBoundItem.Item1 || !(container is Slot changed) || (changed.ID != "Holster" && changed.ID != DualHolsterPlugin.SlotName)) return;

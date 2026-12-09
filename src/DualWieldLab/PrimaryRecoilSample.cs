@@ -3,17 +3,15 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// The recoil EFT applied to the right weapon root this frame. A shot adds its impulse to the
-// recoil effect mid-frame (OnShot), after ProceduralWeaponAnimation has already posed the root,
-// so the effect's values read later that frame belong to the next frame. They are recorded
-// right after ApplyComplexRotation, the last step that reads them for the first-person root.
+// The recoil EFT applied to the right weapon root this frame. A shot adds its impulse mid-frame (OnShot), after the
+// root
+// was posed, so values read later belong to the next frame; they are recorded right after ApplyComplexRotation.
 internal static class PrimaryRecoilSample
 {
     private static ProceduralWeaponAnimation? _source;
     private static Vector3 _rotation, _position;
     private static int _frame = -1;
 
-    // Harmony postfix of ProceduralWeaponAnimation.ApplyComplexRotation.
     internal static void Record(ProceduralWeaponAnimation pwa)
     {
         if (!ReferenceEquals(pwa, _source)) return;
@@ -35,7 +33,8 @@ internal static class PrimaryRecoilSample
         _frame = Time.frameCount;
     }
 
-    // Only the paired player's own weapon animation is recorded; asking for another starts it.
+    internal static bool IsCurrent(ProceduralWeaponAnimation pwa) => ReferenceEquals(pwa, _source) && _frame == Time.frameCount;
+
     internal static bool TryGet(ProceduralWeaponAnimation pwa, out Vector3 rotation, out Vector3 position)
     {
         rotation = _rotation; position = _position;

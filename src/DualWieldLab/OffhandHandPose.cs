@@ -4,6 +4,7 @@ using EFT;
 using EFT.CameraControl;
 using EFT.InventoryLogic;
 using UnityEngine;
+using static DualWieldLab.NumericsConversion;
 
 namespace DualWieldLab;
 
@@ -17,11 +18,8 @@ internal sealed class OffhandHandPose
     private readonly FirearmsAnimator _offhandFirearmsAnimator;
     private readonly int[] _primarySelectorStates, _offhandSelectorStates;
     private readonly string _offhandIdle;
-    // The right hand's native idle finger grip per right-pistol template (see
-    // NativeArmRetarget.CaptureRightGripReference), captured only at settled idle: a mid-draw
-    // finger pose taken as the reference bends the left grip for the whole pair.
+    // Captured only at settled idle: a mid-draw finger pose as the reference bends the left grip for the whole pair.
     private static readonly System.Collections.Generic.Dictionary<string, Quaternion[]> IdleRightGrips = new();
-    // Grips are cached per assembled build, not per template.
     private readonly string _rightKey;
     private readonly Player.FirearmController _primary;
     private bool _gripReferenceSettled;
@@ -58,9 +56,8 @@ internal sealed class OffhandHandPose
     internal Vector3 PalmPosition => _palm.position;
     internal Quaternion PalmRotation => _palm.rotation;
     internal Transform RightPalm => _arms.RightPalm;
+    internal Transform LeftPalm => _arms.LeftPalm;
     internal NativeArmRetarget Arms => _arms;
-    // Monotonic progress through the holster/draw state: it never jumps back when the
-    // animator moves on to the terminal state.
     internal float PresentationNormalizedTime => _presentationAction ? _presentationProgress : 1f;
     private float _presentationProgress;
     internal bool CanChangeOffhandSelector => !_restored && !(_offhandWeapon.IsBoltCatch
@@ -112,7 +109,6 @@ internal sealed class OffhandHandPose
         catch { arms.Restore(); throw; }
     }
 
-    // Settled native idle of the right pistol: not a draw, check or animator transition.
     private bool PrimaryIdle()
     {
         var firearms = _primary.FirearmsAnimator;
@@ -126,7 +122,6 @@ internal sealed class OffhandHandPose
     {
         AdvanceOffhandAnimation();
         _selectorIsolated = PrimarySelectorPlaying();
-        // A right shot's recoil is removed from the mirrored source itself (NativeArmRetarget).
         _arms.IsolatePrimaryAction(_selectorIsolated);
         _arms.CaptureNativePose();
         if (!_gripReferenceSettled && PrimaryIdle())
@@ -134,12 +129,9 @@ internal sealed class OffhandHandPose
             IdleRightGrips[_rightKey] = _arms.CaptureRightGripReference();
             _gripReferenceSettled = true;
         }
-        // Bones are still the native evaluation here: the start of a smooth draw.
         if (_drawBlendPending && !_drawBlendCaptured) { _arms.CopyLeftLocal(_drawFrom); _drawBlendCaptured = true; }
     }
 
-    // Draw recovery after a native right reload starts from the native left support
-    // grip, not from a lowered snap. weight follows the authored handoff curve.
     internal void BlendDrawFromNative(float weight)
     {
         if (_restored || !_drawBlendCaptured || weight >= 1f) return;
@@ -147,6 +139,7 @@ internal sealed class OffhandHandPose
     }
 
     internal void CopyLeftPose(Quaternion[] buffer) => _arms.CopyLeftLocal(buffer);
+    internal void CopyRightPose(Quaternion[] buffer) => _arms.CopyRightLocal(buffer);
 
     internal void SolveRight(Vector3 target, Quaternion rotation, float curl)
     {
@@ -178,13 +171,9 @@ internal sealed class OffhandHandPose
         return false;
     }
 
-    // Native ChangeFireMode already set the animator's selector parameter; this tracks the
-    // resulting native selector state for the arm.
     internal void BeginOffhandSelector()
     {
-        // No selector states: change mode immediately.
         if (!CanChangeOffhandSelector || !SelectorAnimated) return;
-        // A single-mode pistol has no selector action to fabricate.
         if (_offhandWeapon.FireMode?.AvailableEFireModes == null
             || _offhandWeapon.FireMode.AvailableEFireModes.Length < 2) return;
         _offhandSelectorActive = true; _offhandSelectorObserved = false; _offhandSelectorFrame = -1;
@@ -192,24 +181,20 @@ internal sealed class OffhandHandPose
     }
 
 
-    // A native offhand operation (malfunction, examine, checks, reload) owns the left pistol's
-    // animator. The left arm is not driven by the clip's raw arm bones (EFT itself IKs the hands
-    // to the weapon markers); NativeClipRetarget moves the gun and the palm follows it.
+    // EFT IKs the hands to the weapon markers, not the clip's raw arm bones: NativeClipRetarget moves the gun and the
+    // palm follows.
     internal void OwnNativeAction(bool owned) => _nativeActionOwned = owned && !_restored;
 
-    // A native left reload waits on its inventory transaction at the current clip frame; no
-    // event is emitted while held.
     internal bool HoldNativeAnimation { get; set; }
 
     internal bool OffhandSelectorActive => _offhandSelectorActive;
 
+    internal bool PrimarySelectorIsolated => _selectorIsolated;
+
     internal bool SelectorAnimated { get; set; } = true;
 
-    // Holster/draw presentation: the gun leads (NativeClipRetarget) instead of the clip's raw arm.
     internal bool PresentationFollowsGun { get; set; }
 
-    // Purely visual native clip playback. No SpawnOperation, inventory operation
-    // or animation-event consumer is created for this independent display.
     internal bool BeginPresentationAction(bool draw, float rate = 1f, bool blendFromNative = false)
     {
         if (_restored) return false;
@@ -253,8 +238,6 @@ internal sealed class OffhandHandPose
         _offhandFirearmsAnimator.SetActiveParam(true, resetLeftHand: false);
     }
 
-    // Called only after the authoritative shot reports Fired and its ammunition
-    // invariants pass. It never transacts cartridges or emits native shot events.
     internal void BeginOffhandShot(Weapon weapon)
     {
         if (_restored || !ReferenceEquals(weapon, _offhandWeapon)) return;
@@ -264,8 +247,6 @@ internal sealed class OffhandHandPose
         _offhandFirearmsAnimator.SetFire(false);
         string state = weapon.SelectedFireMode == Weapon.EFireMode.semiauto
             ? _offhandFirearmsAnimator.FullSemiFireStateName : _offhandFirearmsAnimator.FullFireStateName;
-        // These are the exact state and event phase used by native FireOperation
-        // and AutomaticFireOperation; one explicit playback per actual shot.
         _offhandAnimator.Play(state, FirearmsAnimator.HANDS_LAYER_INDEX, .2f);
         _offhandAnimator.Update(0f);
         _shotVisualActive = true;
@@ -276,7 +257,6 @@ internal sealed class OffhandHandPose
         => weapon.IsBoltCatch && !weapon.ManualBoltCatch && weapon.ChamberAmmoCount == 0
             && weapon.GetCurrentMagazine() != null && weapon.GetCurrentMagazineCount() == 0;
 
-    // After a native magazine/chamber change: e.g. releases a locked slide once fed.
     internal void RefreshMechanicalState() { if (!_restored) SyncMechanicalState(); }
 
     private void SyncMechanicalState()
@@ -298,8 +278,8 @@ internal sealed class OffhandHandPose
         bool firing = state.fullPathHash == _fireState || state.fullPathHash == _semiFireState;
         if (_shotVisualActive && (!firing || state.normalizedTime >= .75f))
         {
-            // Native automatic operation engages the catch at 75% of the last
-            // shot. Sample that mechanical state, never a fabricated cartridge.
+            // Native automatic fire engages the bolt catch at 75% of the last shot; sample that mechanical state, never
+            // a fabricated cartridge.
             _offhandFirearmsAnimator.SetBoltCatch(_pendingBoltCatch);
             _shotVisualActive = false;
         }
@@ -315,8 +295,6 @@ internal sealed class OffhandHandPose
             PresentationFailed = Time.unscaledTime - _presentationStarted > 10f;
             return;
         }
-        // The selector and native actions keep the paired grip: only the presentation holster/draw
-        // takes the clip's arm motion.
         _arms.OwnSelector(false);
         if (_nativeActionOwned || !_offhandSelectorActive) return;
         bool playing = SelectorPlaying(_offhandAnimator, _offhandSelectorStates);
@@ -325,8 +303,6 @@ internal sealed class OffhandHandPose
         if ((!playing && _offhandSelectorObserved && !_offhandAnimator.IsInTransition(FirearmsAnimator.HANDS_LAYER_INDEX))
             || _selectorWait > 5f)
         {
-            // Do not abort an IDLE frame before the native trigger transition
-            // has entered. Missing native actions time out without fake motion.
             _offhandSelectorActive = false;
         }
     }
@@ -334,8 +310,6 @@ internal sealed class OffhandHandPose
     {
         if (_restored || !_arms.HasSnapshot) return;
         _arms.ApplyRightToLeft();
-        // The source palm's actual depth/height in shared native hands-look
-        // space is authoritative; local offsets never establish this target.
         SolveArm(_upperArm, _elbow, _palm, _arms.LeftPalmTarget, _palm.rotation, -1f);
         _arms.CommitOverrides();
     }
@@ -358,6 +332,19 @@ internal sealed class OffhandHandPose
         ReachError = Vector3.Distance(_palm.position, target);
         _arms.CommitOverrides();
     }
+
+    // The forearm-to-hand line mirrors the right one; the grip solve alone bent the wrist. Call right after the
+    // retarget.
+    internal void CarryArm(Vector3 target, Quaternion rotation, Vector3 elbowTarget)
+    {
+        if (_restored || !_arms.HasSnapshot) return;
+        var (upper, forearm) = ArmCarry.Aim(ToNumerics(_upperArm.position), ToNumerics(_elbow.position), ToNumerics(_palm.position),
+            ToNumerics(elbowTarget), ToNumerics(target));
+        _upperArm.rotation = FromNumerics(upper) * _upperArm.rotation;
+        _elbow.rotation = FromNumerics(forearm) * _elbow.rotation;
+        ApplyGripTarget(target, rotation);
+    }
+
 
     private void SolveArm(Transform upperArm, Transform elbow, Transform palm, Vector3 target, Quaternion targetRotation, float side)
     {
@@ -385,8 +372,25 @@ internal sealed class OffhandHandPose
         Vector3 desiredPalm = shoulder + direction * reach;
         upperArm.rotation = Quaternion.FromToRotation(elbow.position - shoulder, desiredElbow - shoulder) * upperArm.rotation;
         elbow.rotation = Quaternion.FromToRotation(palm.position - elbow.position, desiredPalm - elbow.position) * elbow.rotation;
+        if (side < 0f) CarryForearmRoll(elbow, palm, targetRotation);
         palm.rotation = targetRotation;
     }
+
+    // Forearm1, the twist bones and the palm lie on one line, so turning about it moves none of them (ForearmTwist).
+    private void CarryForearmRoll(Transform elbow, Transform palm, Quaternion targetRotation)
+    {
+        Vector3 axis = palm.position - elbow.position;
+        if (!RollInForearm || axis.sqrMagnitude < 1e-8f) return;
+        axis.Normalize();
+        Quaternion delta = targetRotation * Quaternion.Inverse(palm.rotation);
+        float rollDegrees = ForearmTwist.RollDegrees(new System.Numerics.Quaternion(delta.x, delta.y, delta.z, delta.w),
+            new System.Numerics.Vector3(axis.x, axis.y, axis.z));
+        Quaternion share = Quaternion.AngleAxis(rollDegrees * ForearmTwist.BoneShare, axis);
+        _arms.LeftForearm2.rotation = share * _arms.LeftForearm2.rotation;
+        _arms.LeftForearm3.rotation = share * _arms.LeftForearm3.rotation;
+    }
+
+    internal bool RollInForearm { get; set; }
 
     internal string CaptureDiagnostic()
     {

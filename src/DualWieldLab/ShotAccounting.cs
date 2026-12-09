@@ -4,7 +4,6 @@ namespace DualWieldLab;
 // expects exactly that many registrations.
 internal static class ShotAccounting
 {
-    // 0: not a live projectile round (no projectile or no muzzle velocity); refused before mutation.
     internal static int ExpectedProjectiles(int projectileCount, float initialSpeed)
         => projectileCount >= 1 && initialSpeed > 0f ? projectileCount : 0;
 

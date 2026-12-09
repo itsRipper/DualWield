@@ -36,6 +36,22 @@ internal static class ArmRetargetChecks
             stances&=!NativeArmRetargetMath.SameRotation(transferred,NativeArmRetargetMath.TransferBody(live,rightBind,leftBind))||NativeArmRetargetMath.SameRotation(torso,Quaternion.Identity);
         }
         check("Crouch prone and turning pose deltas are not frozen at idle",stances);
+        // The camera sits 31 mm right of the shoulders' centre and the right palm 81 mm right of the camera.
+        // A mirror about the shoulders' centre puts the left palm 143 mm left of the camera; the camera plane mirror puts it 81 mm left.
+        {
+            var look=Quaternion.CreateFromYawPitchRoll(.5f,-.2f,0f);
+            Vector3 lateral=Vector3.Transform(Vector3.UnitX,look);
+            var shoulders=new Vector3(1f,1.5f,2f);
+            var camera=shoulders+Vector3.Transform(new Vector3(.031f,.18f,.06f),look);
+            var rightPalm=camera+Vector3.Transform(new Vector3(.081f,-.20f,.30f),look);
+            Vector3 Mirror(Vector3 centre)=>centre+Vector3.Transform(NativeArmRetargetMath.ReflectPalm(Vector3.Transform(rightPalm-centre,Quaternion.Inverse(look))),look);
+            float FromCamera(Vector3 palm)=>Vector3.Dot(palm-camera,lateral);
+            var cameraCentre=NativeArmRetargetMath.CentreOnPlane(shoulders,camera,lateral);
+            check("A mirror about the shoulders' centre puts the left palm further out than the right one (143 mm against 81 mm)",Math.Abs(FromCamera(Mirror(shoulders))+.143f)<.0005f);
+            check("The Arcade camera plane mirror puts the left palm as far left of the camera as the right is right, at the same height and depth",
+                Math.Abs(FromCamera(Mirror(cameraCentre))+.081f)<.0005f
+                &&Vector3.Distance(Mirror(cameraCentre)-lateral*FromCamera(Mirror(cameraCentre)),rightPalm-lateral*FromCamera(rightPalm))<.0005f);
+        }
 
         IEnumerable<TypeDefinition> All(IEnumerable<TypeDefinition> ts)=>ts.SelectMany(t=>new[]{t}.Concat(All(t.NestedTypes)));
         var nt=All(native.MainModule.Types).ToDictionary(t=>t.FullName);var pt=All(plugin.MainModule.Types).ToDictionary(t=>t.FullName);

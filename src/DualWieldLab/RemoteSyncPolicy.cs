@@ -2,21 +2,17 @@ using System;
 
 namespace DualWieldLab;
 
-// Replication rules of the left pistol, free of game types so they are checked offline
-// (tests/OfflineChecks/RemoteSyncChecks.cs).
 internal static class RemoteSyncPolicy
 {
-    // A state replaces the stored one unless it is an older or repeated publication of the same
-    // game process. A different session is a restarted owner (reconnect), which counts from 1 again;
-    // a network layer delivers one owner's packets in order, so an earlier session cannot follow a
-    // later one (its process is gone before the new one starts).
+    // A state replaces the stored one unless it is an older or repeated publication of the same game process. A
+    // different
+    // session is a restarted owner (reconnect), which counts from 1 again; packets of one owner arrive in order.
     internal static bool Newer(in OffhandSnapshot incoming, in OffhandSnapshot stored)
         => incoming.Session != stored.Session || incoming.Sequence == 0 || incoming.Sequence > stored.Sequence;
 
-    // An incoming shot: ignored when it is not newer than the stored state, so a repeated or older
-    // shot never fires again. Otherwise it is replayed once and accepted even when the replay fails:
-    // the shot's snapshot is authoritative for the rounds left, and the copy must follow it whether
-    // or not a projectile or effect could be shown here.
+    // An incoming shot is ignored when not newer than the stored state. Otherwise it is replayed once and accepted even
+    // if
+    // the replay fails: its snapshot is authoritative for the rounds left.
     internal static bool AcceptShot(bool hasState, in OffhandSnapshot stored, in OffhandSnapshot incoming, Action replay, out Exception? replayError)
     {
         replayError = null;
@@ -31,15 +27,12 @@ internal static class RemoteSyncPolicy
             && a.ChamberAmmo == b.ChamberAmmo && a.MagazineId == b.MagazineId && a.MagazineCount == b.MagazineCount
             && Math.Abs(a.Durability - b.Durability) < .5f;
 
-    // The owner publishes a state change, every action cue, and nothing before its first pair.
     internal static bool ShouldPublish(bool published, in OffhandSnapshot next, in OffhandSnapshot last)
     {
         if (!published) return next.Paired;
         return next.Action != OffhandAction.None || !SameState(next, last);
     }
 
-    // What the owner keeps of a publication for later comparison and re-announcement: the action
-    // cue is a one-shot event and is not repeated.
     internal static OffhandSnapshot Kept(OffhandSnapshot sent)
     {
         sent.Action = OffhandAction.None;
@@ -50,21 +43,13 @@ internal static class RemoteSyncPolicy
     {
         internal readonly bool RemoveChambered;
         internal readonly int RemoveFromMagazine;
-        // The copy still differs from the owner after the removals: an inventory operation of the
-        // owner (magazine swap, chambering) has not reached this copy yet, or it failed here.
         internal readonly bool Waiting;
         internal ReconcilePlan(bool removeChambered, int removeFromMagazine, bool waiting)
         { RemoveChambered = removeChambered; RemoveFromMagazine = removeFromMagazine; Waiting = waiting; }
     }
 
-    // How the observed copy of the left pistol follows the owner's state. Only rounds the owner has
-    // fired are removed: while paired, the left pistol's rounds (magazine plus chamber) change only
-    // by shots, which are not inventory operations, and by native inventory operations that the
-    // network layer replicates itself: a magazine swap (another magazine id) and chambering (a round
-    // moved from the magazine to the chamber, the total unchanged). Unloading is blocked while
-    // paired. So only an excess of the copy's total over the owner's is removed, the chambered
-    // round first when the owner's chamber is empty; with another magazine, or a copy behind the
-    // owner, nothing is removed and the copy waits for the operation. Rounds are never created.
+    // While paired, left rounds change only by shots and by native operations the network layer replicates (magazine
+    // swap, chambering), so only an excess over the owner's total is removed; rounds are never created.
     internal static ReconcilePlan Plan(string ownerMagazine, int ownerCount, bool ownerChambered,
         string copyMagazine, int copyCount, bool copyChambered)
     {

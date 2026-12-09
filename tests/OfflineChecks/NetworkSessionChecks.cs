@@ -20,7 +20,7 @@ internal static class NetworkSessionChecks
     {
         check("Pairing guard: standalone hideout range pairs", Refusal(Standalone, hideout: true, ready: false) == null);
         check("Pairing guard: standalone raid pairs", Refusal(Standalone, hideout: false, ready: false) == null);
-        check("Pairing guard: standalone raid pairs although other mods' Fika add-ons are loaded (v1.1.0 regression)",
+        check("Pairing guard: standalone raid pairs although other mods' Fika add-ons are loaded",
             !Fika(WithUnrelatedFikaNamedPlugins) && Refusal(WithUnrelatedFikaNamedPlugins, hideout: false, ready: false) == null);
         check("Pairing guard: standalone hideout pairs with other mods' Fika add-ons loaded",
             Refusal(WithUnrelatedFikaNamedPlugins, hideout: true, ready: false) == null);
@@ -34,5 +34,35 @@ internal static class NetworkSessionChecks
             Refusal(FikaClient, hideout: true, ready: false) == null);
         check("Pairing guard: Fika is recognised only by the exact, case-sensitive Fika.Core GUID",
             !Fika(new[] { "COM.FIKA.CORE", "com.fika.core.extra", "com.fika.headless" }) && NetworkSessionPolicy.FikaCoreGuid == "com.fika.core");
+
+        RunRelay(check);
+    }
+
+    // A four-player raid on a host: clients 1 and 3 run DualWield, client 2 does not (it never sends
+    // a DualWield packet, so it is never announced). Peers without DualWield must never receive
+    // DualWield state, or they cannot interact or extract once a left pistol is used.
+    private static void RunRelay(Action<string, bool> check)
+    {
+        const int Host = -1;
+        var relay = new PeerRelay();
+        var to = new List<int>();
+        bool Reaches(int sender, int peer) { relay.Recipients(sender, to); return to.Contains(peer); }
+
+        relay.Recipients(Host, to);
+        check("Relay: before any peer announced, the host's own state goes nowhere", to.Count == 0);
+        bool announcedOnce = relay.Announce(1) && !relay.Announce(1) && relay.Count == 1;
+        relay.Recipients(1, to);
+        check("Relay: a client's request announces it once, and its shot is not sent back to it while it is the only announced peer", announcedOnce && to.Count == 0);
+        relay.Announce(3);
+        check("Relay: the shot of client 1 reaches client 3 and never the peer without DualWield",
+            Reaches(1, 3) && !Reaches(1, 1) && !Reaches(1, 2));
+        check("Relay: the host's own state reaches both DualWield clients, not client 2", Reaches(Host, 1) && Reaches(Host, 3) && !Reaches(Host, 2));
+        relay.Forget(3);
+        bool disconnectedIsSilent = !Reaches(1, 3) && !Reaches(Host, 3) && relay.Count == 1;
+        relay.Announce(4); // client 3 reconnected under a new connection id
+        check("Relay: a disconnected peer receives nothing until it reconnects and is announced again by its new request",
+            disconnectedIsSilent && Reaches(1, 4) && Reaches(Host, 4) && !Reaches(4, 4));
+        relay.Clear();
+        check("Relay: a new raid starts with no announced peers", relay.Count == 0 && !Reaches(Host, 1));
     }
 }

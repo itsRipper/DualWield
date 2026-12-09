@@ -3,7 +3,6 @@ using EFT.InventoryLogic;
 
 namespace DualWieldLab;
 
-// Native adapter for GeometryKey: walks the attachment tree once per pairing.
 internal static class WeaponGeometry
 {
     private static readonly List<string> Attachments = new List<string>();

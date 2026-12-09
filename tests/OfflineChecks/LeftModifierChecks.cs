@@ -56,7 +56,7 @@ internal static class LeftModifierChecks
         check("Native clip retarget reads the weapon IK markers, not the raw arm bones, and undoes its writes",
             Has(M(clip, "Create"), "GetTransform") && Has(M(clip, "BeforeNativePose"), "Restore") && !Has(M(action, "Apply"), "UseNativeActionGrip"));
         check("Selector and malfunction clips in the paired stance use the same retarget",
-            Has(M(runtime, "AlignModel"), "FollowGun") && Has(M(runtime, "BeforeNativeFrame"), "get_NativeClip"));
+            Has(M(runtime, "AlignModel"), "FollowGun") && Has(M(runtime, "ApplyBeforeNativeFrame"), "get_NativeClip"));
         check("Left context gets the native hands logger that InitiateOperation traces through",
             M(context, "Initialize").Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference f && f.Name == "Logger"
                 && f.FieldType.Name == "HandsControllerLogger"));

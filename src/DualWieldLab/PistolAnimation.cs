@@ -2,8 +2,6 @@ using System;
 
 namespace DualWieldLab;
 
-// One family for the supported mechanism. Native per-weapon donor grips remain
-// on the installed EFT rig; this profile never selects a model by template id.
 public enum PistolAnimationFamily
 {
     MagazineFedPistol
@@ -28,8 +26,6 @@ public readonly struct PistolAnimationProfile
         NativeRecoilUp = nativeRecoilUp;
         NativeRecoilBack = nativeRecoilBack;
         MeasuredLengthMetres = measuredLengthMetres;
-        // These are bounded original presentation curves, not a claim to match
-        // EFT's camera-recoil simulation. Native data drives their amplitudes.
         RecoilPitchDegrees = Clamp(nativeRecoilUp * .06f, 0f, 10f);
         RecoilBackMetres = Clamp(nativeRecoilBack * .00025f, 0f, .035f);
         RecoverySeconds = Clamp(.10f + measuredLengthMetres * .25f, .12f, .22f);
@@ -78,9 +74,6 @@ public readonly struct PistolPoseSample
     }
 }
 
-// Allocation-free original pose curves shared by supported pistols. Presentation only: native
-// retargeting owns locomotion. It never fires, consumes ammo, changes ownership or waits before
-// native cleanup.
 public sealed class PistolAnimationState
 {
     private readonly PistolAnimationProfile _profile;
@@ -113,8 +106,6 @@ public sealed class PistolAnimationState
         LowerBlend = MoveTowards(LowerBlend, lowered ? 1f : 0f, deltaTime / .12f);
         EnterBlend = MoveTowards(EnterBlend, 1f, deltaTime / _profile.DrawSeconds);
         Recoil = MoveTowards(Recoil, 0f, deltaTime / _profile.RecoverySeconds);
-        // Locomotion comes from the captured native arm pose. No artificial
-        // clock is advanced here; this state owns only additive offhand recoil.
     }
 
     public void Fire(float nativeAmmoRecoilMultiplier = 1f)

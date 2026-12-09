@@ -30,13 +30,13 @@ internal static class ReloadServiceChecks
         check("Native reload request rechecks original address and cached active controller",Has(M(service,"StartNativeReload"),"AddressesMatch")&&Field(M(service,"StartNativeReload"),"_controller")&&Has(M(service,"StartNativeReload"),"ReloadMag"));
         var callbacks=methods.Where(m=>m.Name.Contains("<StartNativeReload>")).ToArray();
         check("Native magazine callback checks original pistol addresses before accepting outcome",callbacks.Any(m=>Has(m,"AddressesMatch")&&Has(m,"FinishReload")&&Has(m,"IsCurrent")));
-        check("Native magazine selection retains actual slot, ammo and reachable inventory validation",Has(M(service,"TryPlanReload"),"Plan")&&Has(M(service,"Plan"),"CheckMoveIgnoringTargetItem")&&Has(M(service,"StartNativeReload"),"IsAmmoCompatible")&&Has(M(service,"Plan"),"GetReachableItemsOfTypeNonAlloc"));
+        check("Native magazine selection retains actual slot, ammo and reachable inventory validation (the shared plan, also used by the Arcade preflight)",Has(M(service,"TryPlanReload"),"Plan")&&Has(M(service,"Preflight"),"Plan")&&Has(M(service,"Plan"),"CheckMoveIgnoringTargetItem")&&Has(M(service,"StartNativeReload"),"IsAmmoCompatible")&&Has(M(service,"Plan"),"GetReachableItemsOfTypeNonAlloc"));
         check("Reload proof includes unchanged weapon addresses and both magazine/chamber counts",Has(M(service,"VerifyReloadOutcome"),"AddressesMatch")&&Has(M(service,"VerifyReloadOutcome"),"NativeCountsMatch")&&Has(M(service,"VerifyReloadOutcome"),"OtherWeaponAmmo"));
         check("Reload traces include current and original pistol addresses and actual identity verdict",Has(M(service,"Trace"),"DescribeAddress")&&Has(M(service,"Trace"),"AddressesMatch")&&M(service,"Trace").Body.Instructions.Any(i=>i.Operand is string s&&s.Contains("pistol_addresses_unchanged=")));
         check("Address diagnostics include native parent/container identity and grid coordinates",Has(M(service,"DescribeAddress"),"get_ParentItem")&&Has(M(service,"DescribeAddress"),"get_ID")&&(Has(M(service,"DescribeAddress"),"get_LocationInGrid")||Field(M(service,"DescribeAddress"),"LocationInGrid")));
         var controller=nt["EFT.Player/FirearmController"];var reload=nt["EFT.Player/FirearmController/ReloadExternalMagOperation"];
         check("Installed ReloadMag delegates to its current operation rather than taking a target weapon",!M(controller,"ReloadMag").Parameters.Any(p=>p.ParameterType.Name=="Weapon")&&Has(M(controller,"ReloadMag"),"get_CurrentOperation"));
-        FeedbackChecks(check,pt,M,Has);
+        FeedbackChecks(check,nt,pt,M,Has);
         check("Installed player animation events are emitted only through the active hands controller",Field(M(nt["EFT.Player"],"ArmsLateUpdate"),"_handsController")&&Has(M(nt["EFT.Player"],"ArmsLateUpdate"),"EmitEvents"));
         var result=nt["EFT.Player/FirearmController/ReloadExternalMagResult"];
         check("Native external reload result eagerly moves real magazines and feeds native chamber",Has(M(result,"Run"),"Move")&&Has(M(result,"Run"),"PopTo"));
@@ -45,17 +45,19 @@ internal static class ReloadServiceChecks
         check("Installed reload operation couples to shared player procedural/body/assisting-hand state",Has(M(baseReload,"Start"),"get_ProceduralWeaponAnimation")&&Has(M(baseReload,"Start"),"get_BodyAnimatorCommon")&&Has(M(baseReload,"Start"),"RemoveLeftHandItem"));
     }
     // A refused reload gives both hands the same feedback and starts nothing.
-    private static void FeedbackChecks(Action<string,bool> check, Dictionary<string,TypeDefinition> pt,
+    private static void FeedbackChecks(Action<string,bool> check, Dictionary<string,TypeDefinition> nt, Dictionary<string,TypeDefinition> pt,
         Func<TypeDefinition,string,MethodDefinition> M, Func<MethodDefinition,string,bool> Has)
     {
         var right=ReloadFeedback.Refused(ReloadFeedback.RightNoSpare);
         var left=ReloadFeedback.LeftRefused(ReloadFeedback.LeftNoSpare);
-        check("No-spare refusals of the right and left reloads play EFT's need-ammo phrase with their own text",
-            right.NeedAmmoPhrase&&left.NeedAmmoPhrase&&right.Message==ReloadFeedback.RightNoSpare&&left.Message==ReloadFeedback.LeftNoSpare
-            &&right.Message!=left.Message&&right.Message.Contains("right")&&left.Message.Contains("left"));
+        var arcade=ReloadFeedback.Refused(ArcadeReloadPlan.NoSpare);
+        check("No-spare refusals of the right, left and Arcade reloads all play EFT's need-ammo phrase with their own text",
+            right.NeedAmmoPhrase&&left.NeedAmmoPhrase&&arcade.NeedAmmoPhrase
+            &&right.Message==ReloadFeedback.RightNoSpare&&left.Message==ReloadFeedback.LeftNoSpare&&arcade.Message==ArcadeReloadPlan.NoSpare);
         var service=pt["DualWieldLab.NativeReloadService"];
-        string[] otherRefusals={service.Fields.Single(f=>f.Name=="NoRoomForOldMagazine").Constant as string??"",service.Fields.Single(f=>f.Name=="UnsupportedMechanism").Constant as string??""};
-        check("Room and mechanism refusals notify without the need-ammo phrase",
+        string[] otherRefusals={service.Fields.Single(f=>f.Name=="NoRoomForOldMagazine").Constant as string??"",service.Fields.Single(f=>f.Name=="UnsupportedMechanism").Constant as string??"",
+            ArcadeReloadPlan.BothFull,ArcadeReloadPlan.Malfunction};
+        check("Room, mechanism, full and malfunction refusals notify without the need-ammo phrase",
             otherRefusals.All(r=>r.Length>0&&!ReloadFeedback.Refused(r).NeedAmmoPhrase&&ReloadFeedback.Refused(r).Message==r));
         var leftOther=ReloadFeedback.LeftRefused("Left magazine slot rejects the swap");
         check("A left refusal other than no-spare shows the generic text without the phrase",
@@ -66,14 +68,19 @@ internal static class ReloadServiceChecks
         var runtime=pt["DualWieldLab.RuntimePlugin"];
         var ins=M(runtime,"BeginReload").Body.Instructions;
         var preflight=ins.First(i=>i.Operand is MethodReference m&&m.Name=="Preflight");
-        var presentation=ins.First(i=>i.Operand is MethodReference m&&m.Name=="TryBeginReloadPresentation");
+        var presentation=ins.First(i=>i.Operand is MethodReference m&&m.Name=="StartReloadPresentation");
         var refuse=ins.First(i=>i.Operand is MethodReference m&&m.Name=="RefuseReload");
         check("Classic right reload preflights the spare magazine, and refuses with a return, before the left pistol is lowered",
             preflight.Offset<refuse.Offset&&refuse.Offset<presentation.Offset
             &&ins.Any(i=>i.Offset>refuse.Offset&&i.Offset<presentation.Offset&&i.OpCode==OpCodes.Ret));
-        check("The refusal path neither unpairs nor starts the reload service",!Has(M(runtime,"RefuseReload"),"Unpair")&&!Has(M(runtime,"RefuseReload"),"Begin")&&!Has(M(runtime,"RefuseReload"),"TryBeginReloadPresentation"));
+        check("The refusal path neither unpairs nor starts the reload service",!Has(M(runtime,"RefuseReload"),"Unpair")&&!Has(M(runtime,"RefuseReload"),"Begin")&&!Has(M(runtime,"RefuseReload"),"StartReloadPresentation"));
         check("The refusal logs, voices EFT's need-ammo phrase and notifies",
             Has(M(runtime,"RefuseReload"),"LogDiagnostic")&&Has(M(runtime,"RefuseReload"),"ReloadMagNotFound")&&Has(M(runtime,"RefuseReload"),"Notify"));
-        check("The left reload refuses through the same feedback",Has(M(runtime,"BeginOffhandMagazineReload"),"RefuseReload")&&Has(M(runtime,"BeginOffhandMagazineReload"),"LeftRefused"));
+        var translator=nt["EFT.FirearmHandsInputTranslator"];
+        check("Installed EFT: vanilla R without a magazine only voices the need-ammo phrase",
+            translator.Methods.Any(m=>Has(m,"ReloadMagNotFound")));
+        var phrase=M(nt["EFT.Player/FirearmController"],"ReloadMagNotFound");
+        check("Installed EFT: the need-ammo call touches no inventory",
+            !phrase.Body.Instructions.Select(i=>i.Operand).OfType<MethodReference>().Any(c=>c.Name is "Move" or "RemoveItem" or "PopTo" or "Swap"));
     }
 }

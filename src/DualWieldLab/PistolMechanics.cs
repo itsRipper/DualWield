@@ -2,8 +2,6 @@ using System;
 
 namespace DualWieldLab;
 
-// Small Unity-free description of mechanical compatibility. Native adapters fill
-// these facts; no template id or weapon model name selects a firing algorithm.
 internal enum PistolTriggerMode
 {
     Unsupported,
@@ -44,7 +42,6 @@ internal static class PistolMechanics
         || mode == PistolTriggerMode.SemiAutomatic || mode == PistolTriggerMode.FullAutomatic
         || mode == PistolTriggerMode.Burst || mode == PistolTriggerMode.Doublet;
 
-    // Modes EFT fires through AutomaticFireOperation: its cyclic FireRate and loop audio.
     internal static bool IsAutomaticOperation(PistolTriggerMode mode) => mode == PistolTriggerMode.FullAutomatic || mode == PistolTriggerMode.Burst;
 
     // Rounds after the first of a burst: AutomaticFireOperation fires until BurstShotsCount have left
@@ -74,7 +71,5 @@ internal static class PistolMechanics
             || double.IsNaN(effectiveInterval) || double.IsInfinity(effectiveInterval) || effectiveInterval <= 0d
             ? 0f : (float)Math.Min(deltaTime, effectiveInterval);
 
-    // Mirrors the inspected native Weapon.SingleFireRate minimum/fallback. The
-    // caller passes that live getter; this is not a model-specific RPM preset.
     internal static double ShotInterval(int nativeSingleFireRate) => 60d / Math.Max(240, nativeSingleFireRate);
 }

@@ -8,28 +8,22 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// Starts DualWield's Fika network layer (DualWieldLab.Fika.dll, shipped next to this DLL) when
-// Fika is loaded, and does nothing in standalone SPT. That assembly references Fika.Core and must
-// never be loaded without it (see DualWieldLab.Fika.FikaIntegration); it is not a BepInEx plugin,
-// so BepInEx neither loads it nor reports a missing dependency. Only reflection is used here: this
-// assembly references no Fika type.
+// Reflection only: that assembly references Fika.Core and is not a BepInEx plugin, so no Fika type is referenced here.
 internal static class FikaIntegrationLoader
 {
     internal const string FikaGuid = NetworkSessionPolicy.FikaCoreGuid;
     internal const string FileName = "DualWieldLab.Fika.dll";
     internal const string EntryType = "DualWieldLab.Fika.FikaIntegration";
-    // The Fika release line the integration is built and tested against (Fika.Core 2.4.x, SPT 4.1).
     internal static readonly Version TestedFika = new Version(2, 4);
 
-    // Called from the runtime's Start, after every plugin's Awake: BepInEx lists a plugin in
-    // PluginInfos only when it loads it, so during this plugin's Awake Fika may not be listed yet.
+    // Called from Start, after every Awake: BepInEx lists a plugin in PluginInfos only once loaded, so Fika may be
+    // missing during Awake.
     internal static void TryStart(GameObject host, ManualLogSource log)
     {
         if (!Chainloader.PluginInfos.TryGetValue(FikaGuid, out PluginInfo fika) || fika.Instance == null) return;
         Version version = fika.Metadata.Version;
         if (version.Major != TestedFika.Major || version.Minor != TestedFika.Minor)
         {
-            // Never load the Fika-dependent assembly against a Fika it was not built for.
             DualWieldNetwork.ReplicationReady = false;
             log.LogError("Fika " + version + " is installed; this DualWield build supports Fika " + TestedFika + ".x (SPT 4.1). Dual wielding stays off in Fika raids.");
             return;

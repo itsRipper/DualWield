@@ -4,12 +4,8 @@ using EFT.InventoryLogic;
 
 namespace DualWieldLab;
 
-// The native component owns selector validity, change notification and its
-// Diffable persistence field. The change itself is native Idling.ChangeFireMode run on
-// the left pistol's own context; never the primary controller's mode path.
 internal static class OffhandFireMode
 {
-    // True only when the native offhand component changed; otherwise feedback says why.
     internal static bool TryCycle(Player player, Player.FirearmController primary, Weapon offhand,
         Func<Weapon.EFireMode, bool> nativeChange, out string feedback)
     {

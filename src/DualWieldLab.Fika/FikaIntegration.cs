@@ -5,22 +5,17 @@ using UnityEngine;
 
 namespace DualWieldLab.Fika;
 
-// DualWield's Fika network layer. Shipped next to DualWieldLab.dll in the one DualWield package,
-// but deliberately not a BepInEx plugin (no [BepInPlugin]): BepInEx never loads an assembly that
-// does not reference BepInPlugin, so without Fika this assembly never enters the game. Any loaded
-// assembly with unresolvable Fika references breaks the game's JSON converter discovery (it
-// inspects every type of every loaded assembly), after which SPT requests are malformed and raids
-// cannot start. The runtime (FikaIntegrationLoader) loads it only once a supported Fika is loaded.
-// Keep this assembly free of any reference to BepInEx.BepInPlugin (also indirectly, e.g. through
-// PluginInfo.Metadata): that type reference is what makes BepInEx inspect an assembly.
+// DualWield's Fika network layer, deliberately not a BepInEx plugin: BepInEx never loads an assembly that does not
+// reference BepInPlugin, so without Fika it never enters the game. A loaded assembly with unresolvable Fika references
+// breaks the game's JSON converter discovery and raids cannot start. FikaIntegrationLoader loads it once a supported
+// Fika is loaded. Never reference BepInEx.BepInPlugin here (also indirectly, e.g. via PluginInfo.Metadata).
 public sealed class FikaIntegration : MonoBehaviour
 {
     private FikaBridge? _bridge;
     private Harmony? _harmony;
     private ManualLogSource? _log;
 
-    // The runtime contract this integration is built against.
-    private const int RequiredApi = 3;
+    private const int RequiredApi = 4;
 
     private void Awake()
     {

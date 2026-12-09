@@ -7,8 +7,6 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// Baked Blender choreography (assets/exports/unity/*.json, embedded in the DLL).
-// Channels are already in Unity look/weapon spaces; see assets/tools/export/export_clips.py.
 internal sealed class ReloadClip
 {
     internal sealed class Segment
@@ -21,7 +19,6 @@ internal sealed class ReloadClip
     internal enum SoundSide { Right, Left }
     internal enum SoundGate { None, Swap, Chamber }
 
-    // Marker "snd:<R|L>:<native event>[@swap|@chamber]" authored in Blender.
     internal readonly struct SoundEvent
     {
         internal readonly float Frame;
@@ -116,7 +113,6 @@ internal sealed class ReloadClip
         return Mathf.Lerp(v[a], v[b], t);
     }
 
-    // Step channels (visibility) hold the earlier key.
     internal float Step(string name, float frame)
     {
         float[] v = Channel(name, 1);

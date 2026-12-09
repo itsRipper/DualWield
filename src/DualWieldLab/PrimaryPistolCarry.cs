@@ -3,8 +3,6 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// Cosmetic carry of the right pistol's native "weapon" node with a retargeted right palm
-// (holstered out of view, drawn back). Never reparents; restored before each native pass.
 internal sealed class PrimaryPistolCarry
 {
     private readonly Transform _weapon;
@@ -22,7 +20,6 @@ internal sealed class PrimaryPistolCarry
     }
 
 
-    // Before the right palm is solved: the native palm-to-gun relation of this frame.
     internal void Capture(Transform palm)
     {
         Quaternion inverse = Quaternion.Inverse(palm.rotation);

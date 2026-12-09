@@ -3,8 +3,6 @@ using System.Text;
 
 namespace DualWieldLab;
 
-// Parts of a pistol model used by the left-hand presentation and shot path, read as EFT resolves them
-// (PrefabProbe).
 [Flags]
 internal enum PrefabPart
 {
@@ -33,8 +31,6 @@ internal enum PrefabPart
     SoundBody = 1 << 21
 }
 
-// A missing part refuses the pair, before any inventory mutation, only when EFT's own firearm code
-// would fault without it; otherwise the presentation degrades.
 internal static class PrefabRequirements
 {
     // EFT dereferences these without a null check, so a model lacking one faults natively too.
@@ -43,13 +39,11 @@ internal static class PrefabRequirements
         | PrefabPart.Fireport | PrefabPart.Shellport | PrefabPart.ChamberVisual | PrefabPart.ShellExtraction
         | PrefabPart.SoundPlayer | PrefabPart.SoundTail | PrefabPart.IdleState | PrefabPart.GripPalm;
 
-    // EFT still fires without these; the left-hand animation uses fallbacks.
     internal const PrefabPart Optional = PrefabPart.LeftIkMarker | PrefabPart.RightIkMarker | PrefabPart.MagazineNode
         | PrefabPart.DrawStates | PrefabPart.SelectorStates | PrefabPart.SoundBody | PrefabPart.Geometry;
 
     internal static PrefabPart MissingRequired(PrefabPart present) => Required & ~present;
 
-    // A pistol with a single fire mode has no selector to animate; that is not a degradation.
     internal static PrefabPart MissingOptional(PrefabPart present, bool selectableFireModes)
     {
         PrefabPart missing = Optional & ~present;
@@ -86,7 +80,6 @@ internal static class PrefabRequirements
         return text.ToString();
     }
 
-    // Player-facing reason naming every essential part that is missing.
     internal static string? Refusal(PrefabPart present)
     {
         PrefabPart missing = MissingRequired(present);

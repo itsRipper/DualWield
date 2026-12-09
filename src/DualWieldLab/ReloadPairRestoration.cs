@@ -1,6 +1,5 @@
 namespace DualWieldLab;
 
-// Native inventory completion and a usable paired presentation are separate boundaries.
 internal sealed class ReloadPairRestoration
 {
     internal enum Phase { Idle, WaitingForNative, Binding, Recovering, VerifyingPair }

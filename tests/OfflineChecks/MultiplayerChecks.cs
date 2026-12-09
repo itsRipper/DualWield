@@ -39,12 +39,11 @@ internal static class MultiplayerChecks
             CallsName(M(remote, "Install"), "Patch") && CallsName(M(remote, "BeforeVisualPass"), "RestoreRight")
             && CallsName(M(remote, "AfterVisualPass"), "AfterPass") && CallsName(M(remote, "AfterPass"), "Pose")
             && CallsName(M(rt["DualWieldLab.DualWieldNetwork"], "AfterObservedPass"), "AfterPass"));
-        // Found in Fika two-client tests: EFT's third-person pistol stance is bladed, so a mirror across
-        // the shoulders' mid-plane turned the left barrel about 67 degrees across the body.
+        // EFT's third-person pistol stance is bladed, so a mirror across the shoulders' mid-plane would turn
+        // the left barrel about 67 degrees across the body.
         check("The observed left pistol is mirrored across the plane containing the aim (shoulder axis projected off the right barrel)",
             CallsName(M(remote, "Pose"), "ProjectOnPlane"));
-        // Found in manual Fika tests: the palm was mirrored across the mesh mid-plane while the pistol
-        // and hand position used the aim plane, so the fingers closed beside the grip.
+        // The palm must use the same plane as the pistol and hand position, or the fingers close beside the grip.
         check("The observed left palm is mirrored across the same plane as the pistol (MirrorPalm with the plane normal)",
             Calls(M(remote, "Pose")).Any(c => c.Name == "MirrorPalm" && c.Parameters.Count == 2)
             && !Calls(M(remote, "Pose")).Any(c => c.Name == "MirrorPalm" && c.Parameters.Count == 1));
@@ -96,8 +95,8 @@ internal static class MultiplayerChecks
             && Calls(tryStart).TakeWhile(c => c.Name != "LoadFile").Any(c => c.Name == "get_Metadata")
             && CallsName(tryStart, "LoadFile") && CallsName(tryStart, "AddComponent")
             && CallsName(M(rt["DualWieldLab.RuntimePlugin"], "Start"), "TryStart"));
-        // Found in two-client tests: Fika's ObservedPlayer never runs Player.VisualPass, so the left
-        // pistol of an observed player was created but never posed (the native one-pistol grip showed).
+        // Fika's ObservedPlayer never runs Player.VisualPass, so an observed left pistol is posed only around
+        // Fika's own observed pass.
         var observedPass = ft["DualWieldLab.Fika.ObservedPass"];
         check("The integration poses observed left pistols around Fika's own observed pass (ObservedPlayer.ObservedVisualPass)",
             observedPass.Fields.Any(f => f.Name == "MethodName" && (string)f.Constant == "ObservedVisualPass")
@@ -110,12 +109,31 @@ internal static class MultiplayerChecks
             CallsName(M(plugin, "OnManagerCreated"), "RegisterPacket") && CallsName(M(plugin, "OnManagerCreated"), "set_ReplicationReady")
             && CallsName(M(plugin, "OnManagerDestroyed"), "set_ReplicationReady"));
         var send = M(plugin, "Send");
-        check("State and shots are sent reliably ordered with broadcast (Fika's server relays them to every peer)",
+        check("State and shots are sent reliably ordered (DeliveryMethod 2)",
             CallsName(send, "SendData") && send.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldc_I4_2 || (i.OpCode == OpCodes.Ldc_I4_S && Convert.ToInt32(i.Operand) == 2)));
-        check("Own packets are never applied as a remote player; late joiners request every owner's state",
+        // Fika's host relays a broadcast to every peer before parsing it; a peer without DualWield
+        // then drops the rest of that network poll (frozen players, hung interactions and extracts).
+        bool Broadcasts(MethodDefinition m)
+        {
+            var body = m.Body.Instructions;
+            for (int i = 1; i < body.Count; i++)
+                if (body[i].Operand is MethodReference c && c.Name == "SendData" && c.Parameters.Count == 3 && body[i - 1].OpCode != OpCodes.Ldc_I4_0) return true;
+            return false;
+        }
+        check("No DualWield packet is sent with Fika's broadcast flag: clients send to the host, the host forwards to announced peers only",
+            plugin.Methods.Where(m => m.HasBody).All(m => !Broadcasts(m))
+            && CallsName(send, "Forward") && CallsName(M(plugin, "Forward"), "Recipients") && CallsName(M(plugin, "Forward"), "SendDataToPeer")
+            && !Calls(M(plugin, "Forward")).Any(c => c.Name == "SendData"));
+        check("The host announces a peer only from a compatible DualWield packet of that peer, and forwards states and shots to the others",
+            Calls(M(plugin, "OnStatePacket")).TakeWhile(c => c.Name != "Announce").Any(c => c.Name == "CompatibleVersion")
+            && CallsName(M(plugin, "OnStatePacket"), "Forward")
+            && Calls(M(plugin, "OnRequestPacket")).TakeWhile(c => c.Name != "Announce").Any(c => c.Name == "CompatibleVersion")
+            && CallsName(M(plugin, "Announce"), "Announce") && CallsName(M(plugin, "OnPeerDisconnected"), "Forget"));
+        check("Own packets are never applied as a remote player; a starting client requests every state from the host, which answers with its own and every latest one",
             CallsName(M(plugin, "OnStatePacket"), "TryGetMyNetId") && CallsName(M(plugin, "RequestStates"), "SendData")
-            && CallsName(M(plugin, "OnRequestPacket"), "SendOwnState") && CallsName(M(plugin, "SendOwnState"), "CurrentLocalState")
-            && CallsName(M(plugin, "OnRaidStarted"), "SendOwnState"));
+            && CallsName(M(plugin, "OnRequestPacket"), "CurrentLocalState") && CallsName(M(plugin, "OnRequestPacket"), "SendDataToPeer")
+            && CallsName(M(plugin, "SendOwnState"), "CurrentLocalState")
+            && CallsName(M(plugin, "OnRaidStarted"), "SendOwnState") && CallsName(M(plugin, "OnRaidStarted"), "RequestStates"));
         foreach (string name in new[] { "DualWieldLab.Fika.DualWieldStatePacket", "DualWieldLab.Fika.DualWieldStateRequestPacket" })
         {
             var packet = ft[name];

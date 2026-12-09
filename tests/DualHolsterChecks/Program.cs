@@ -197,7 +197,7 @@ Check("A profile using the slot whose stash cannot be read is unreadable and unc
     RefusedUnchanged(Profile(), null, LeftHolster.UninstallOutcome.Unreadable));
 Check("A left-holster item outside the equipment is unreadable and unchanged",
     RefusedUnchanged(Profile((pm, _) => pm.Inventory!.Items!.Single(i => i.Id == Id(4)).ParentId = Id(2).ToString()), Map(100), LeftHolster.UninstallOutcome.Unreadable));
-Check("A Scav using the slot without an equipment id is unreadable and unchanged (was skipped as unused)",
+Check("A Scav using the slot without an equipment id is unreadable and unchanged",
     RefusedUnchanged(Profile((_, sc) => sc.Inventory!.Equipment = null), Map(100), LeftHolster.UninstallOutcome.Unreadable));
 Check("Duplicate item ids are unreadable and unchanged",
     RefusedUnchanged(Profile((pm, _) => pm.Inventory!.Items!.Add(Item(4, g18, 1, "Holster"))), Map(100), LeftHolster.UninstallOutcome.Unreadable));
@@ -206,9 +206,9 @@ var goodIds = good.CharacterData!.PmcData!.Inventory!.Items!.Select(i => i.Id).C
 var done = Migrate(good, Map(100));
 Check("A complete profile migrates PMC, Scav and builds together with unchanged item ids",
     done is { Outcome: LeftHolster.UninstallOutcome.Migrated, Pistols: 1, ScavPistols: 1, BuildEntries: 1 }
-    && good.CharacterData.PmcData.Inventory.Items.Concat(good.CharacterData.ScavData.Inventory.Items)
+    && good.CharacterData.PmcData.Inventory.Items!.Concat(good.CharacterData.ScavData.Inventory.Items!)
         .Concat(good.UserBuildData!.EquipmentBuilds![0].Items).All(i => i.SlotId != LeftHolster.SlotName)
-    && good.CharacterData.PmcData.Inventory.Items.Select(i => i.Id).Concat(good.CharacterData.ScavData.Inventory.Items.Select(i => i.Id)).ToHashSet().SetEquals(goodIds));
+    && good.CharacterData.PmcData.Inventory.Items!.Select(i => i.Id).Concat(good.CharacterData.ScavData.Inventory.Items!.Select(i => i.Id)).ToHashSet().SetEquals(goodIds));
 var unused = Profile((pm, sc) => { pm.Inventory!.Items!.RemoveAll(i => i.SlotId == LeftHolster.SlotName); sc.Inventory!.Items!.RemoveAll(i => i.SlotId == LeftHolster.SlotName); });
 unused.UserBuildData!.EquipmentBuilds!.Clear();
 Check("A profile that does not use the slot is reported unused", Migrate(unused, Map(0)).Outcome == LeftHolster.UninstallOutcome.Unused);

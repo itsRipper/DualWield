@@ -2,7 +2,6 @@ using System;
 
 namespace DualWieldLab;
 
-// Pure policy so ownership and ammunition invariants can be tested without Unity.
 public static class PairPolicy
 {
     public static bool IsDistinctPair(string primaryId, string secondaryId, string primaryTemplate, string secondaryTemplate)
@@ -14,7 +13,6 @@ public static class PairPolicy
         => primaryBefore >= 0 && offhandBefore > 0 && primaryAfter == primaryBefore
         && offhandAfter == offhandBefore - 1;
 
-    // The shared mechanism policy mirrors the native semiautomatic getter.
     public static double ShotInterval(int singleFireRate) => PistolMechanics.ShotInterval(singleFireRate);
     public static double ShotInterval(double effectiveRate) => PistolMechanics.EffectiveInterval(effectiveRate);
 

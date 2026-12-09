@@ -3,17 +3,12 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// Left-handed playback of the offhand pistol's own native clips.
-//
-// EFT does not take the first-person hands from the clips' raw arm bones: limb IK puts them on
-// weapon_R_IK_marker / weapon_L_IK_marker (Player.IkProcess, TransformLinks.GatherIK). In the
-// pistol clips the right marker never leaves the gun, while the raw right palm drifts up to
-// ~10 cm and ~50 deg off it, and the left marker carries the magazine and slide contacts while
-// the raw left palm is up to ~45 cm away. So the animated gun is the authority: the mirrored
-// gun motion moves the gun, the left palm rides it rigidly, and the right palm follows the
-// mirrored motion of the left IK marker. Every motion is a mirrored delta from the native idle
-// sampled at pairing, so idle frames are unchanged for any pistol and no offsets are authored.
-// Mirroring is across Weapon_root's YZ plane (x lateral, -y barrel, z up), as for the grip.
+// EFT does not take first-person hands from the clips' raw arm bones: limb IK puts them on weapon_R_IK_marker /
+// weapon_L_IK_marker (Player.IkProcess,
+// TransformLinks.GatherIK). In pistol clips the right marker never leaves the gun while the raw right palm drifts up to
+// ~10 cm, and the left marker carries
+// the magazine and slide contacts while the raw left palm is up to ~45 cm away, so the animated gun is the authority.
+// Mirroring is across Weapon_root's YZ plane (x lateral, -y barrel, z up).
 internal sealed class NativeClipRetarget
 {
     private sealed class Written
@@ -33,7 +28,6 @@ internal sealed class NativeClipRetarget
             _active = true;
         }
 
-        // Undone before the next native evaluation unless the animator or EFT wrote the bone.
         internal void Restore()
         {
             if (!_active || _bone == null) return;
@@ -64,7 +58,6 @@ internal sealed class NativeClipRetarget
         if (magazine != null) InGun(magazine, out _magazineIdle, out _magazineIdleRotation);
     }
 
-    // Call with the offhand animator in its sampled native idle.
     internal static NativeClipRetarget Create(WeaponPrefab prefab)
     {
         var bones = prefab.Hierarchy;
@@ -103,10 +96,8 @@ internal sealed class NativeClipRetarget
 
     private static Vector3 Mirror(Vector3 v) => new Vector3(-v.x, v.y, v.z);
 
-    // Reflection conjugate of a rigid rotation (still proper).
     private static Quaternion Mirror(Quaternion q) => new Quaternion(q.x, -q.y, -q.z, q.w);
 
-    // Mirrored delta from idle, b = M(now) * M(idle)^-1 applied to idle: identity at idle.
     private static void MirroredFromIdle(Vector3 now, Quaternion nowRotation, Vector3 idle, Quaternion idleRotation,
         out Vector3 deltaPosition, out Quaternion deltaRotation)
     {
@@ -115,7 +106,6 @@ internal sealed class NativeClipRetarget
         deltaPosition = Mirror(now) - deltaRotation * Mirror(idle);
     }
 
-    // After the native evaluation, before any write: this frame's clip in root/gun space.
     internal void Sample()
     {
         // Once per native pass: a second paired alignment in the same frame (shot preflight)
@@ -127,8 +117,6 @@ internal sealed class NativeClipRetarget
         _sampled = true;
     }
 
-    // With the left palm at its paired idle grip (root aligned as in paired idle): moves the gun
-    // and magazine by their mirrored native motion and returns where the gripping palm goes.
     internal void FollowGun(Vector3 palmPosition, Quaternion palmRotation, out Vector3 gripPosition, out Quaternion gripRotation)
     {
         gripPosition = palmPosition; gripRotation = palmRotation;
@@ -150,7 +138,6 @@ internal sealed class NativeClipRetarget
         gripRotation = rootRotation * dr * Quaternion.Inverse(rootRotation) * palmRotation;
     }
 
-    // Keeps the gun at its native idle pose while a clip plays only for timing.
     internal void HoldIdle()
     {
         Quaternion weaponRotation = _root.rotation * _weaponIdleRotation;
@@ -158,8 +145,6 @@ internal sealed class NativeClipRetarget
         _animWrite.Set(_root.TransformPoint(_weaponIdle) - animRotation * _weapon.localPosition, animRotation);
     }
 
-    // The native support palm (raw idle palm carried by the left IK marker's motion), mirrored
-    // as a hand onto the player's right hand, the same reflection as the left grip.
     internal void SupportPalm(out Vector3 position, out Quaternion rotation)
     {
         Vector3 markerNow = _sampled ? _supportNow : _supportIdle;
