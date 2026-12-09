@@ -7,9 +7,6 @@ using SPTarkov.Server.Core.Models.Spt.Config;
 
 namespace DualWieldLab.DualHolster.Server;
 
-// The second holster is one more real slot of the Default Inventory template: a copy of the
-// native Holster definition (same pistol filters) under its own name and id. Items in it are
-// ordinary equipment children (ParentId = equipment, SlotId = HolsterLeft).
 public static class LeftHolster
 {
     public const string SlotName = "HolsterLeft";
@@ -17,7 +14,6 @@ public static class LeftHolster
     public static readonly MongoId SlotId = new("6a1d0000000000000000d101");
     public static readonly MongoId DefaultInventory = new("55d7217a4bdc2d86028b456d");
 
-    // Idempotent. False when the template has no native Holster to copy.
     public static bool AddTo(TemplateItem inventory)
     {
         var slots = inventory.Properties?.Slots?.ToList();
@@ -30,8 +26,6 @@ public static class LeftHolster
         return true;
     }
 
-    // AddTo shares the Holster's filter objects, so in-place edits reach both slots; this re-copies the
-    // definition for a mod that replaced them afterwards. False when the slot is not added.
     public static bool Sync(TemplateItem inventory)
     {
         var slots = inventory.Properties?.Slots?.ToList();
@@ -44,17 +38,14 @@ public static class LeftHolster
         return true;
     }
 
-    // The installed death predicate looks the slot name up as a LostEquipment property and
-    // keeps anything it does not know. The left holster follows the native Holster rule.
+    // The installed death predicate looks the slot name up as a LostEquipment property and keeps anything unknown; the
+    // left holster follows the native Holster rule.
     public static bool? KeptAfterDeath(LostOnDeathConfig config, PmcData pmc, Item item)
         => item.SlotId == SlotName && item.ParentId == pmc.Inventory?.Equipment?.ToString()
             ? !config.Equipment.Holster : null;
 
     public sealed record Move(MongoId Item, string ParentId, string SlotId, ItemLocation? Location);
 
-    // Uninstall migration plan for one inventory: each left-holster pistol (with its whole
-    // subtree untouched) goes to an empty native Holster, otherwise to a free stash cell.
-    // Null when a pistol has nowhere legal to go; nothing must then be changed.
     public static List<Move>? PlanUninstall(IReadOnlyList<Item> items, MongoId equipment, MongoId stash,
         int[,] stashMap, Func<Item, (int Width, int Height)> size)
     {
@@ -81,10 +72,8 @@ public static class LeftHolster
 
     public sealed record Transfer(MongoId Item, ItemLocation Location);
 
-    // Saved Scav post-raid inventory (an unfinished transfer, see DualHolsterLoader): a left-holster
-    // pistol goes to the Scav's empty Holster, where the transfer screen still offers it, otherwise
-    // with its whole subtree to a free cell of the PMC stash, as a finished transfer would.
-    // stashMap is shared with the PMC plan. Null when a pistol has nowhere legal to go.
+    // A saved Scav post-raid inventory (an unfinished transfer) may still hold a left-holster pistol; it is planned as
+    // a finished transfer would be.
     public static (List<Move> Moves, List<Transfer> Transfers)? PlanScav(IReadOnlyList<Item> scavItems, MongoId scavEquipment,
         int[,] stashMap, Func<Item, (int Width, int Height)> size)
     {
@@ -109,7 +98,6 @@ public static class LeftHolster
         return (moves, transfers);
     }
 
-    // Moves each transferred pistol with its whole subtree and unchanged ids into the PMC stash.
     public static void ApplyTransfers(List<Item> scavItems, List<Item> pmcItems, MongoId pmcStash, IEnumerable<Transfer> transfers)
     {
         foreach (var transfer in transfers)
@@ -124,8 +112,7 @@ public static class LeftHolster
         }
     }
 
-    // Saved equipment builds are presets, not owned items: their left-holster entries are dropped
-    // so a build never refers to the removed slot.
+    // Saved equipment builds are presets, not owned items: their left-holster entries are dropped.
     public static int StripBuilds(IEnumerable<List<Item>> builds)
     {
         int removed = 0;
@@ -145,10 +132,6 @@ public static class LeftHolster
 
     public sealed record UninstallResult(UninstallOutcome Outcome, int Pistols = 0, int ScavPistols = 0, int BuildEntries = 0);
 
-    // Uninstall migration of one profile, all or nothing: every destination is planned on copies
-    // of the PMC, Scav and saved-build item lists, which replace the originals only when all of
-    // them succeed. Unreadable: the profile uses the slot but its inventory is incomplete or
-    // inconsistent, so it cannot be migrated safely.
     public static UninstallResult MigrateProfile(SptProfile profile, Func<List<Item>, List<Item>> clone,
         Func<PmcData, int[,]?> stashMap, Func<List<Item>, Func<Item, (int Width, int Height)>> size)
     {
@@ -199,7 +182,6 @@ public static class LeftHolster
 
     private static bool UsesSlot(IEnumerable<Item>? items) => items?.Any(i => i.SlotId == SlotName) == true;
 
-    // Every left-holster item is a direct equipment child, and no id is duplicated.
     private static bool Consistent(List<Item> items, MongoId equipment)
         => items.Where(i => i.SlotId == SlotName).All(i => i.ParentId == equipment.ToString())
             && items.Select(i => i.Id).Distinct().Count() == items.Count;

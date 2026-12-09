@@ -4,8 +4,6 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// Reads which PrefabRequirements parts a pistol model has, with EFT's own lookups
-// (PlayerBones.FindFireport, Firearms.OnCreatePoolObject). Once per pairing, never per frame.
 internal static class PrefabProbe
 {
     private const int HandsLayer = FirearmsAnimator.HANDS_LAYER_INDEX;

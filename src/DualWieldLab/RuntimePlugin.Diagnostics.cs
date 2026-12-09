@@ -7,8 +7,6 @@ namespace DualWieldLab;
 
 public sealed partial class RuntimePlugin
 {
-    // Diagnostics only: the AI noise class Player.OnMakingShot is about to use (it reads
-    // HandsController.IsSilenced) against the firing weapon's own suppressor.
     private static void BeforeMakingShot(Player __instance, IWeapon weapon)
     {
         var self = Instance;

@@ -4,9 +4,8 @@ using UnityEngine;
 
 namespace DualWieldLab.DualHolster;
 
-// Mirrors a right-hand pose onto the left hand of the third-person skeleton. The left and right
-// hand/finger bones do not share axis conventions, so a right-hand rotation is reflected in the
-// skinned mesh's space and corrected by the bind-pose difference of the two bones:
+// Mirrors a right-hand pose onto the left hand of the third-person skeleton. The hand/finger bones do not share axis
+// conventions, so a right rotation is reflected in the skinned mesh's space and corrected by the bind-pose difference:
 //   Delta = mirror(R_bind)^-1 * L_bind             (per bone pair, mesh space)
 //   L_world = mirror(R_world) * Delta              (palm)
 //   L_local = Delta_parent^-1 * mirror(R_local) * Delta   (fingers)
@@ -35,7 +34,6 @@ internal sealed class HandMirror
         _mesh = mesh; _axis = axis; _rightSide = rightSide; _palmDelta = palmDelta; _fingers = fingers;
     }
 
-    // right/left: the hand posers' bone lists (index 0 = palm), as EFT's HandPoser indexes grips.
     internal static HandMirror Create(Transform body, Transform[] right, Transform[] left)
     {
         SkinnedMeshRenderer? skin = null;
@@ -76,7 +74,6 @@ internal sealed class HandMirror
         return new HandMirror(skin.transform, axis, Mathf.Sign(across[axis]), deltas[right[0]], fingers.ToArray());
     }
 
-    // The body's lateral axis in world space, pointing to its right side.
     internal Vector3 RightAxis
     {
         get
@@ -90,11 +87,9 @@ internal sealed class HandMirror
     internal Quaternion MirrorPalm(Quaternion rightPalm)
         => _mesh.rotation * Reflect(Quaternion.Inverse(_mesh.rotation) * rightPalm, _axis) * _palmDelta;
 
-    // The same, mirrored across the plane with this world normal instead of the mesh's own
-    // mid-plane: the mesh frame is turned so its lateral axis lies on the normal, which makes the
-    // frame reflection the plane reflection (the bone-local correction is unchanged). A palm
-    // placed by a mirror across another plane must be turned by that same plane, or the hand sits
-    // at the grip but rotated off it.
+    // The same, mirrored across the plane with this world normal instead of the mesh's mid-plane. A palm placed by a
+    // mirror
+    // across another plane must be turned by that same plane, or the hand sits at the grip but rotated off it.
     internal Quaternion MirrorPalm(Quaternion rightPalm, Vector3 mirrorNormal)
     {
         Vector3 right = RightAxis;
@@ -105,8 +100,6 @@ internal sealed class HandMirror
         return frame * Reflect(Quaternion.Inverse(frame) * rightPalm, _axis) * _palmDelta;
     }
 
-    // The right-hand finger rotation per hand-poser index comes from the grip pose when there is
-    // one, otherwise from the right hand's live fingers. Runs every preview frame.
     internal void ApplyFingers(GripPose? grip, Transform[] rightHand)
     {
         foreach (var finger in _fingers)
@@ -117,7 +110,6 @@ internal sealed class HandMirror
         }
     }
 
-    // Conjugation by the reflection across one mesh axis.
     private static Quaternion Reflect(Quaternion q, int axis) => axis switch
     {
         0 => new Quaternion(q.x, -q.y, -q.z, q.w),

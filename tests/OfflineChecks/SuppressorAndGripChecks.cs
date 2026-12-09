@@ -111,9 +111,11 @@ internal static class SuppressorAndGripChecks
 
         // Right reload: the left pistol is lowered by the authored lowering, gun held at idle in the hand.
         var holster = M(runtime, "PresentLeftHolster");
+        var curve = M(runtime, "PlaceLeftOnHolsterCurve");
         check("Right-reload holster/draw lowers the left pistol in the hand with the mirrored authored R.* lowering",
-            Has(holster, "HoldIdle") && Has(holster, "AlignToPalm") && Has(holster, "ApplyGripTarget") && !Has(holster, "UseNativeActionGrip")
-            && holster.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "R.pos"));
+            Has(holster, "PlaceLeftOnHolsterCurve") && Has(curve, "HoldIdle") && Has(curve, "AlignToPalm") && Has(holster, "ApplyGripTarget")
+            && !Has(holster, "UseNativeActionGrip") && !Has(curve, "UseNativeActionGrip")
+            && curve.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "R.pos"));
         check("Reload and right-pistol checks share the presentation",
             Has(M(runtime, "ApplyReloadPresentation"), "PresentLeftHolster") && Has(M(runtime, "ApplyInspection"), "PresentLeftHolster"));
     }

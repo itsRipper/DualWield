@@ -41,6 +41,7 @@ internal static class Program
         try
         {
             Runtime(root);
+            ArcadeStance(root);
             DualHolster(root);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
@@ -132,6 +133,19 @@ internal static class Program
         return (left, preview, outcome);
     }
 
+    private static void ArcadeStance(string root)
+    {
+        string dir = NewDirectory(root, "arcade");
+        File.WriteAllLines(Path.Combine(dir, RuntimeFile), new[]
+        {
+            "[Controls]", "Mode = Arcade", "ArcadeZoomDegrees = 2", "[Input]", "ReloadOffhand = F11",
+        });
+        var start = StartRuntime(dir);
+        Check("Arcade stance: an existing configuration keeps its other values and gets the stance settings at their defaults",
+            start.Outcome == ConfigMigration.Outcome.NotNeeded && start.Settings.ControlMode.Value == ControlScheme.Arcade && start.Settings.ArcadeZoom.Value == 2f
+            && start.Settings.ReloadOffhand.Value.MainKey == KeyCode.F11 && start.Settings.ArcadeFocusSeparation.Value == .1f
+            && start.Settings.ArcadeFocusForward.Value == 0f && start.Settings.ArcadeFocusHeight.Value == 0f);
+    }
     private static void DualHolster(string root)
     {
         string dir = NewDirectory(root, "holster");

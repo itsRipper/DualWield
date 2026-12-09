@@ -1,14 +1,11 @@
 namespace DualWieldLab;
 
-// How EFT holds a weapon. Only Pistol handling is dual-wieldable.
 internal enum HandlingClass
 {
     Other,
     Pistol
 }
 
-// How ammunition moves through a weapon, in the order of EFT's fire-operation factory
-// (FirearmController.GetOperationFactoryDelegates). Only MagazineFed is supported.
 internal enum FirearmMechanism
 {
     MagazineFed,
@@ -22,7 +19,6 @@ internal enum FirearmMechanism
     Inconsistent
 }
 
-// Mirrors Weapon.EReloadMode plus the case where EFT's combined getter throws.
 internal enum ReloadKind
 {
     ExternalMagazine,
@@ -56,7 +52,6 @@ internal static class HandlingPolicy
 
 internal static class FirearmMechanismPolicy
 {
-    // Mirror of Weapon.ReloadMode: the template's mode combined with the installed magazine's.
     internal static ReloadKind CombineReload(ReloadKind weapon, ReloadKind? magazine)
     {
         if (magazine == null || magazine == weapon) return weapon;

@@ -11,15 +11,6 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// The left pistol of an observed (network) player, as other machines see it.
-//
-// The pistol shown is a model of the real item in the observed inventory (attachments, magazine,
-// suppressor), bound to that item: its rounds, chamber, malfunction, heat and wear follow the
-// owner's snapshots, and its shots are replayed through a native shot context on that model. In
-// third person the right pistol stays where EFT's animation and IK put it; after that pass the
-// right pistol is moved out from the body's mid-plane when the two would overlap, the left pistol
-// takes the mirror image of the right one (each pistol oriented by its own geometry), and the left
-// arm is solved onto it with the body's own Final IK limb, as in the dual-holster menu preview.
 internal static class RemoteDualPistols
 {
     private sealed class Remote
@@ -28,11 +19,8 @@ internal static class RemoteDualPistols
         internal OffhandSnapshot State;
         internal bool HasState;
         internal float ReconcileSince = -1f;
-        // A copy still behind the owner is checked again (once a second after the mismatch report)
-        // until it matches or a newer state arrives: a late inventory operation is then followed.
         internal float NextReconcile;
         internal bool MismatchReported;
-        // Bound presentation (null while not shown).
         internal Weapon? Left;
         internal Player.FirearmController? Primary;
         internal GameObject? Model;
@@ -48,23 +36,19 @@ internal static class RemoteDualPistols
         internal GripPose? Grip;
         internal float FireResetAt = -1f;
         internal string? Refusal;
-        // Pose diagnostics (logged on change only): which pass posed the pistol, why a pose was
-        // skipped, and the left hand's IK target.
         internal string? PoseSource;
         internal string? PoseSkip;
         internal Vector3 PosedHandTarget;
-        // A native right-pistol action that uses the left hand (reload, magazine/chamber check,
-        // examine, malfunction) is running: the left arm stays native and the left pistol hidden.
+        // A native right-pistol action that uses the left hand is running: the left arm stays native and the pistol
+        // hidden.
         internal Renderer[]? Renderers;
         internal bool[]? RendererEnabled;
         internal string? NativeAction;
     }
 
-    // Grip points closer to the mid-plane than this are moved out, so that the mirrored pistols
-    // do not overlap: EFT's third-person pistol is held near the chest centre with both hands.
+    // Grip points closer to the mid-plane than this are moved out; EFT's third-person pistol is held near the chest
+    // centre.
     private const float HalfSpacing = .17f;
-    // A copy still behind the owner after this long is reported (DW_NET_MISMATCH) and then checked
-    // once a second until it matches or a newer state arrives.
     private const float ReconcileSeconds = 3f;
 
     private static readonly Dictionary<Player, Remote> Remotes = new Dictionary<Player, Remote>();
@@ -121,8 +105,6 @@ internal static class RemoteDualPistols
             + " owner_mag=" + after.MagazineCount + " owner_chamber=" + (after.ChamberAmmo.Length > 0) + " copy=" + CopyState(remote));
     }
 
-    // Shows the pair a shot implies, then fires the shot from the left model; true when a projectile
-    // was fired. Called once per accepted shot (RemoteSyncPolicy.AcceptShot), which contains failures.
     private static bool Replay(Player player, OffhandSnapshot after, OffhandShot shot)
     {
         if (!Remotes.TryGetValue(player, out Remote remote) || !remote.HasState || !remote.State.Paired)
@@ -138,7 +120,6 @@ internal static class RemoteDualPistols
         return true;
     }
 
-    // The observed copy's left pistol: magazine count and chamber, for comparison with the owner.
     private static string CopyState(Remote remote)
     {
         Weapon? left = remote.Left;
@@ -162,8 +143,6 @@ internal static class RemoteDualPistols
         remote.MismatchReported = false;
     }
 
-    // Per frame, from the runtime's Update: retries reconciliation that waited for an inventory
-    // operation, and drops players that left, died or changed what they hold.
     internal static void Tick()
     {
         if (Remotes.Count == 0) return;
@@ -240,7 +219,6 @@ internal static class RemoteDualPistols
             Transform rightRoot = primary.HandsHierarchy.GetTransform(ECharacterWeaponBones.Weapon_root)
                 ?? throw new InvalidOperationException("the right pistol has no Weapon_root");
             remote.LeftRoot = Bone(ECharacterWeaponBones.Weapon_root);
-            // Without the grip IK marker the pistol is held by its palm reference, as locally.
             remote.LeftMarker = prefab.Hierarchy.GetTransform(ECharacterWeaponBones.weapon_R_IK_marker) ?? Bone(ECharacterWeaponBones.HumanRPalm);
             remote.LeftFireport = PrefabProbe.NativeFireport(prefab) ?? throw new InvalidOperationException("the left pistol has no fireport");
             remote.RightModel = rightRoot.parent ?? rightRoot;
@@ -303,7 +281,6 @@ internal static class RemoteDualPistols
     private static void Unbind(Remote remote)
     {
         RestoreRight(remote);
-        // The pooled model goes back with its renderers as they were.
         SetLeftVisible(remote, true);
         remote.NativeAction = null; remote.Renderers = null; remote.RendererEnabled = null;
         try { remote.Shot?.DisposeContext(); }
@@ -318,8 +295,6 @@ internal static class RemoteDualPistols
         remote.Left = null; remote.Primary = null; remote.RightModel = null; remote.Hands = null; remote.Grip = null;
     }
 
-    // The observed inventory copy follows the owner's snapshot: malfunction, fire mode, wear, and
-    // the rounds the owner fired. Rounds are only ever removed here, never created.
     private static void Reconcile(Remote remote)
     {
         if (!remote.HasState || remote.ReconcileSince < 0f || string.IsNullOrEmpty(remote.State.WeaponId)) { remote.ReconcileSince = -1f; return; }
@@ -349,7 +324,6 @@ internal static class RemoteDualPistols
             if (plan.RemoveChambered && chamber != null) chamber.RemoveItemWithoutRestrictions();
             for (int i = 0; i < plan.RemoveFromMagazine && magazine != null && magazine.Cartridges.Last != null; i++)
                 if (magazine.Cartridges.PopToNowhere(inventory).Failed) break;
-            // Judged by what the copy holds now, so a removal that failed is never reported in sync.
             waiting = magazineId != s.MagazineId || (magazine?.Count ?? 0) != s.MagazineCount
                 || (chamber?.ContainedItem is Ammo) != ownerChambered;
         }
@@ -388,10 +362,8 @@ internal static class RemoteDualPistols
         if (Remotes.Count == 0 || !Remotes.TryGetValue(player, out Remote remote) || remote.Model == null || remote.Primary == null) return;
         try
         {
-            // Fika replays the owner's native right-pistol actions on this copy (CheckAmmo,
-            // ReloadMag, ...). Those animate the magazine along the native left-hand path; a left
-            // hand held on the left pistol left the magazine floating. The left arm is left to the
-            // native pass and the left pistol hidden until the action ends, as in first person.
+            // Fika replays the owner's native right-pistol actions on this copy; they animate the magazine along the
+            // native left-hand path, so the left arm stays native and the left pistol hidden until the action ends.
             string? native = NativeLeftHandAction(remote.Primary);
             if (native != remote.NativeAction)
             {
@@ -420,8 +392,6 @@ internal static class RemoteDualPistols
         }
     }
 
-    // The right pistol's native operation when it uses the left hand, otherwise null. A fire-mode
-    // check is one-handed; firing and plain idling keep the dual pose.
     internal static string? NativeLeftHandAction(Player.FirearmController? controller)
     {
         object? operation = controller?.CurrentOperation;
@@ -453,14 +423,12 @@ internal static class RemoteDualPistols
             if (remote.Renderers[i] != null) remote.Renderers[i].enabled = visible && remote.RendererEnabled[i];
     }
 
-    // Distance of the solved left hand from the target it was given (0 when the arm reaches it).
     private static float HandError(Remote remote)
     {
         LimbIK[]? limbs = Limbs(remote.Player);
         return limbs != null && limbs.Length > 0 && limbs[0] != null ? Vector3.Distance(limbs[0].solver.bone3.transform.position, remote.PosedHandTarget) : -1f;
     }
 
-    // Returns why the pistol was not posed this frame, or null when it was.
     private static string? Pose(Remote remote)
     {
         Player player = remote.Player;
@@ -479,16 +447,16 @@ internal static class RemoteDualPistols
 
         Vector3 leftShoulder = limbs[0].solver.bone1.transform.position, rightShoulder = limbs[1].solver.bone1.transform.position;
         Vector3 origin = (leftShoulder + rightShoulder) * .5f;
-        // The mirror plane contains the aim: the shoulder axis without its component along the
-        // right barrel. EFT's third-person pistol stance is bladed (shoulders about 33 degrees off the
-        // aim); mirroring across the shoulders' own mid-plane turned the left barrel twice that
-        // angle across the body (measured 67-69 degrees off the aim in Fika two-client tests).
+        // The mirror plane contains the aim: the shoulder axis without its component along the right barrel. EFT's
+        // third-person
+        // stance is bladed (shoulders about 33 degrees off the aim), so mirroring across the shoulders' mid-plane would
+        // turn the
+        // left barrel twice that angle across the body.
         Vector3 aim = BestAxis(rightFireport, rightFireport.position - rightMarker.position);
         Vector3 n = Vector3.ProjectOnPlane(rightShoulder - leftShoulder, aim);
         if (n.sqrMagnitude < 1e-6f) return "shoulders along the aim";
         n.Normalize();
 
-        // Right pistol: moved straight out when its grip sits too close to the mid-plane.
         float side = Vector3.Dot(rightMarker.position - origin, n);
         if (side < HalfSpacing)
         {
@@ -497,9 +465,6 @@ internal static class RemoteDualPistols
             Solve(limbs[1], rightMarker.position, rightMarker.rotation);
         }
 
-        // Left pistol: placed as if the right hand held it where the right pistol is (grip marker
-        // on the right grip marker, barrel and top along the right pistol's), then mirrored about
-        // the mid-plane and across its own mid-plane, which gives a proper (unreflected) pose.
         Vector3 barrel = aim;
         Vector3 top = BestAxis(rightFireport, Vector3.ProjectOnPlane(rightFireport.position - rightMarker.position, barrel), barrel);
         Matrix4x4 asRight = RootForRightHand(remote.LeftRoot, remote.LeftMarker, remote.LeftFireport, rightMarker.position, barrel, top, out Matrix4x4 ownMirror);
@@ -522,9 +487,6 @@ internal static class RemoteDualPistols
         return null;
     }
 
-    // Weapon_root pose that puts this pistol's grip marker at handPoint with its barrel along
-    // barrel and its top along top. ownMirror: the reflection across the pistol's own mid-plane
-    // (through its bore), in the returned root frame.
     private static Matrix4x4 RootForRightHand(Transform root, Transform marker, Transform fireport, Vector3 handPoint, Vector3 barrel, Vector3 top, out Matrix4x4 ownMirror)
     {
         Vector3 toMuzzle = fireport.position - marker.position;

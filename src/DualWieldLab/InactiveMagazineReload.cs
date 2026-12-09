@@ -7,12 +7,10 @@ using EFT.InventoryLogic;
 
 namespace DualWieldLab;
 
-// The inventory UI's ReloadWeapon route, not FirearmController.ReloadMag: a Swap with the installed
-// magazine, or a Move into an empty well. The native operation owns validation, resize,
-// synchronization and rollback; no weapon address changes. The chamber is fed as EFT does (NativeFeed).
+// The inventory UI's ReloadWeapon route, not FirearmController.ReloadMag: the native operation owns validation, resize,
+// synchronization and rollback.
 internal sealed class InactiveMagazineReload
 {
-    // Shown to the player as is: the one refusal with an obvious fix.
     internal const string NoSpareMagazine = ReloadFeedback.LeftNoSpare;
 
     private sealed class Plan
@@ -40,13 +38,11 @@ internal sealed class InactiveMagazineReload
     internal bool MagazineVerified { get; private set; }
     internal bool SwapSettled { get; private set; }
     internal bool ChamberNeeded { get; private set; }
-    // No magazine was installed: the next one is inserted.
     internal bool Insert { get; private set; }
     internal bool AwaitingChamberRelease => _chamberGate != null && !_chamberGate.Task.IsCompleted && SwapSettled;
     internal bool CompletionUncertain { get; private set; }
     internal string Message { get; private set; } = "";
 
-    // A timed presentation holds the separate chamber transaction until its slide event.
     internal void UseChamberGate() => _chamberGate ??= new TaskCompletionSource<bool>();
     internal void ReleaseChamber() => _chamberGate?.TrySetResult(true);
 
@@ -57,8 +53,6 @@ internal sealed class InactiveMagazineReload
         _chamberGate?.TrySetResult(false);
     }
 
-    // Same validation and native simulation as submission; nothing is submitted.
-    // next: the magazine the native simulation would install (its clip's magazine type).
     internal static string? Preflight(Player player, Player.FirearmController controller, Weapon offhand, out bool chamberNeeded, out Magazine? next)
     {
         chamberNeeded = false; next = null;
@@ -95,7 +89,6 @@ internal sealed class InactiveMagazineReload
         var offhandAddress = offhand.CurrentAddress;
         if (mainAddress == null || offhandAddress == null) throw new InvalidOperationException("Native weapon addresses unavailable.");
         Slot slot = offhand.GetMagazineSlot();
-        // Like EFT's reload: the fullest reachable magazine that fits the slot, compatible rounds or not.
         var magazines = new List<Magazine>(32);
         inventory.GetReachableItemsOfTypeNonAlloc(magazines, m => m.Count > 0);
         magazines.Sort((a,b) => b.Count.CompareTo(a.Count));
@@ -156,8 +149,6 @@ internal sealed class InactiveMagazineReload
             _awaitingNativeResult = true;
             NativeSucceeded = await plan.SubmitSwap();
             _awaitingNativeResult = false;
-            // The canonical inventory magazine operation deliberately preserves
-            // the chamber. Verify that first before considering a separate feed.
             bool oldStored = old == null || (ReferenceEquals(old.Owner, inventory)
                 && NativeReloadService.SameAddress(old.CurrentAddress, destination) && old.Count == oldCount);
             MagazineVerified = NativeSucceeded && ReferenceEquals(offhand.GetCurrentMagazine(), next)
@@ -207,7 +198,6 @@ internal sealed class InactiveMagazineReload
                 && NativeReloadService.SameAddress(next.CurrentAddress, slotAddress)
                 && (old == null || NativeReloadService.SameAddress(old.CurrentAddress, destination));
             Ammo? finalChamber = offhand.Chambers[0].ContainedItem as Ammo;
-            // Not fed (no compatible round to take): the chamber stays as it was.
             bool chamberCorrect = !ChamberNeeded ? ReferenceEquals(finalChamber, chamber)
                 : fed && finalChamber != null && finalChamber.StringTemplateId == fedTemplate
                     && ReferenceEquals(finalChamber.Owner, inventory) && finalChamber.StackObjectsCount == 1;

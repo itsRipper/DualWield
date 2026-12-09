@@ -13,18 +13,9 @@ using UnityEngine;
 
 namespace DualWieldLab.Fika;
 
-// Everything that touches Fika. Constructed by FikaIntegration, which the runtime loads only once
-// Fika is loaded, so this type (and Fika.Core) is never loaded in standalone SPT.
-//
-// Fika already replicates everything native: the right pistol (hands controller, shots, reloads,
-// checks), the inventory including the HOLSTERLEFT slot and every inventory transaction of the
-// left pistol (magazine swaps, chambering), damage (decided on the shooter's machine, as for any
-// shot), death and extraction. This layer adds only what Fika cannot know about: that a second
-// pistol is held, its shots, and its state that native Shot changes without an inventory
-// operation. Packets are sent reliably and ordered on state changes and shots only, never per
-// frame; a client's packet is broadcast by Fika's server to every other peer. Every peer must run
-// this add-on: Fika parses each received packet, and an unregistered packet type aborts the rest
-// of that network poll on the receiving machine.
+// Constructed by FikaIntegration only once Fika is loaded, so Fika.Core is never loaded in standalone SPT. Fika
+// replicates everything native; this layer adds only the second pistol, its shots and state native Shot changes without
+// an inventory operation. Relay rules: PeerRelay.
 internal sealed class FikaBridge
 {
     private readonly ManualLogSource Logger;
@@ -35,30 +26,29 @@ internal sealed class FikaBridge
         FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerCreatedEvent>(OnManagerCreated);
         FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerDestroyedEvent>(OnManagerDestroyed);
         FikaEventDispatcher.SubscribeEvent<FikaRaidStartedEvent>(OnRaidStarted);
-        FikaEventDispatcher.SubscribeEvent<PeerConnectedEvent>(OnPeerConnected);
+        FikaEventDispatcher.SubscribeEvent<PeerDisconnectedEvent>(OnPeerDisconnected);
         DualWieldNetwork.LocalStateChanged += OnLocalState;
         DualWieldNetwork.LocalShot += OnLocalShot;
     }
     private IFikaNetworkManager? _manager;
-    // The latest snapshot of every other player, by Fika net id, for a player whose snapshot arrived
-    // before its object existed (a peer still loading) or whose object was replaced.
     private readonly Dictionary<int, DualWieldStatePacket> _latest = new Dictionary<int, DualWieldStatePacket>();
     private readonly Dictionary<int, Player> _appliedTo = new Dictionary<int, Player>();
     private readonly List<int> _pending = new List<int>();
+    private readonly PeerRelay _relay = new PeerRelay();
+    private readonly List<int> _recipients = new List<int>();
     private float _nextSweep;
     private bool _versionWarned;
-    // Packet counts of this raid, logged once when it ends (DW_NET_STATS).
-    private int _sentState, _sentShot, _sentRequest, _recvState, _recvShot, _recvRequest, _ignoredOwn, _unknownPlayer, _rejectedVersion, _sendFailures;
+    private int _sentState, _sentShot, _sentRequest, _recvState, _recvShot, _recvRequest, _ignoredOwn, _unknownPlayer, _rejectedVersion, _sendFailures, _forwarded;
 
     private void OnManagerCreated(FikaNetworkManagerCreatedEvent e)
     {
         try
         {
             _manager = e.Manager;
-            _manager.RegisterPacket<DualWieldStatePacket>(OnStatePacket);
-            _manager.RegisterPacket<DualWieldStateRequestPacket>(OnRequestPacket);
-            _latest.Clear(); _appliedTo.Clear();
-            _sentState = _sentShot = _sentRequest = _recvState = _recvShot = _recvRequest = _ignoredOwn = _unknownPlayer = _rejectedVersion = _sendFailures = 0;
+            _manager.RegisterPacket<DualWieldStatePacket, NetPeer>(OnStatePacket);
+            _manager.RegisterPacket<DualWieldStateRequestPacket, NetPeer>(OnRequestPacket);
+            _latest.Clear(); _appliedTo.Clear(); _relay.Clear();
+            _sentState = _sentShot = _sentRequest = _recvState = _recvShot = _recvRequest = _ignoredOwn = _unknownPlayer = _rejectedVersion = _sendFailures = _forwarded = 0;
             DualWieldNetwork.ReplicationReady = true;
             Logger.LogInfo("DualWield packets registered (" + (FikaBackendUtils.IsServer ? "host" : "client") + ").");
         }
@@ -76,21 +66,25 @@ internal sealed class FikaBridge
         _manager = null;
         DualWieldNetwork.ReplicationReady = false;
         DualWieldNetwork.ForgetAllRemote();
-        _latest.Clear(); _appliedTo.Clear();
+        _latest.Clear(); _appliedTo.Clear(); _relay.Clear();
     }
 
-    // A peer starting (or, after a reconnect, restarting) its raid announces its own state, paired or
-    // not, and asks every owner for theirs.
-    private void OnRaidStarted(FikaRaidStartedEvent e) { SendOwnState(); RequestStates(); }
+    private void OnRaidStarted(FikaRaidStartedEvent e)
+    {
+        if (!FikaBackendUtils.IsServer) RequestStates();
+        SendOwnState();
+    }
 
-    // A (re)connecting peer receives this machine's state, paired or not, even before it asks.
-    private void OnPeerConnected(PeerConnectedEvent e) => SendOwnState();
+    private void OnPeerDisconnected(PeerDisconnectedEvent e)
+    {
+        if (FikaBackendUtils.IsServer && e.Peer != null) _relay.Forget(e.Peer.Id);
+    }
 
     private void RequestStates()
     {
         if (_manager == null || !TryGetMyNetId(out int netId)) return;
         var packet = new DualWieldStateRequestPacket { Version = DualWieldProtocol.Version, NetId = netId };
-        _manager.SendData(ref packet, DeliveryMethod.ReliableOrdered, broadcast: true);
+        _manager.SendData(ref packet, DeliveryMethod.ReliableOrdered, broadcast: false);
         _sentRequest++;
     }
 
@@ -107,23 +101,61 @@ internal sealed class FikaBridge
     {
         if (_manager == null || !TryGetMyNetId(out int netId)) return;
         var packet = new DualWieldStatePacket { Version = DualWieldProtocol.Version, NetId = netId, State = state, HasShot = hasShot, Shot = shot };
-        try { _manager.SendData(ref packet, DeliveryMethod.ReliableOrdered, broadcast: true); if (hasShot) _sentShot++; else _sentState++; }
+        try
+        {
+            if (FikaBackendUtils.IsServer) Forward(ref packet, sender: -1);
+            else _manager.SendData(ref packet, DeliveryMethod.ReliableOrdered, broadcast: false);
+            if (hasShot) _sentShot++; else _sentState++;
+        }
         catch (Exception e) { _sendFailures++; Logger.LogWarning("DualWield state could not be sent: " + e.Message); }
     }
 
-    private void OnRequestPacket(DualWieldStateRequestPacket packet)
+    private void Forward(ref DualWieldStatePacket packet, int sender)
     {
-        _recvRequest++;
-        if (!CompatibleVersion(packet.Version)) return;
-        SendOwnState();
+        _relay.Recipients(sender, _recipients);
+        foreach (int id in _recipients)
+        {
+            NetPeer peer = _manager!.GetPeerById(id);
+            if (peer == null) { _relay.Forget(id); continue; }
+            _manager.SendDataToPeer(ref packet, DeliveryMethod.ReliableOrdered, peer);
+            if (sender >= 0) _forwarded++;
+        }
     }
 
-    private void OnStatePacket(DualWieldStatePacket packet)
+    private void OnRequestPacket(DualWieldStateRequestPacket packet, NetPeer peer)
+    {
+        _recvRequest++;
+        if (_manager == null || !FikaBackendUtils.IsServer || !CompatibleVersion(packet.Version)) return;
+        Announce(peer);
+        if (TryGetMyNetId(out int netId))
+        {
+            var own = new DualWieldStatePacket { Version = DualWieldProtocol.Version, NetId = netId, State = DualWieldNetwork.CurrentLocalState() };
+            _manager.SendDataToPeer(ref own, DeliveryMethod.ReliableOrdered, peer);
+        }
+        foreach (var entry in _latest)
+        {
+            if (entry.Key == packet.NetId) continue;
+            DualWieldStatePacket latest = entry.Value;
+            _manager.SendDataToPeer(ref latest, DeliveryMethod.ReliableOrdered, peer);
+        }
+    }
+
+    private void Announce(NetPeer peer)
+    {
+        if (peer != null && _relay.Announce(peer.Id))
+            Logger.LogInfo("DW_NET_PEER peer=" + peer.Id + " runs DualWield protocol " + DualWieldProtocol.Version + " (receiving peers: " + _relay.Count + ")");
+    }
+
+    private void OnStatePacket(DualWieldStatePacket packet, NetPeer peer)
     {
         if (packet.HasShot) _recvShot++; else _recvState++;
         if (!CompatibleVersion(packet.Version)) return;
+        if (FikaBackendUtils.IsServer)
+        {
+            Announce(peer);
+            Forward(ref packet, peer != null ? peer.Id : -1);
+        }
         if (TryGetMyNetId(out int mine) && mine == packet.NetId) { _ignoredOwn++; return; }
-        // A state replaces the last one; a shot is applied once, its snapshot is kept.
         DualWieldStatePacket latest = packet;
         latest.HasShot = false;
         _latest[packet.NetId] = latest;
@@ -133,8 +165,6 @@ internal sealed class FikaBridge
         _appliedTo[packet.NetId] = player;
     }
 
-    // Twice a second: such players receive the latest snapshot. (On a reconnect Fika's host keeps
-    // the player's object; the restarted owner announces a new session itself.)
     internal void Update()
     {
         if (_latest.Count == 0 || Time.unscaledTime < _nextSweep) return;
@@ -154,6 +184,7 @@ internal sealed class FikaBridge
     private void LogStats()
     {
         Logger.LogInfo("DW_NET_STATS sent state=" + _sentState + " shot=" + _sentShot + " request=" + _sentRequest + " failed=" + _sendFailures
+            + " forwarded=" + _forwarded + " receiving_peers=" + _relay.Count
             + " | received state=" + _recvState + " shot=" + _recvShot + " request=" + _recvRequest
             + " own=" + _ignoredOwn + " unknown_player=" + _unknownPlayer + " other_version=" + _rejectedVersion + " (raid ended)");
     }

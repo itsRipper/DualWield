@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0
+
+For SPT 4.1 (EFT 0.16.9.40743), optionally with Fika 2.4.x.
+
+- Added Arcade Mode (`Controls` → `Mode`, off by default): the left mouse button fires both pistols
+  in turn, also in full auto; the right mouse button brings both pistols together to aim; `T`
+  toggles both pistols' lights and lasers; `R` reloads both pistols in one action; `L` examines
+  both pistols at once. Classic Mode is unchanged.
+- Fixed an issue that could freeze other players in Fika raids when one player's game could not
+  read DualWield's data. Every player in a raid needs this version to see each other's left
+  pistols.
+- Fixed a right-hand reload starting its animation without a spare magazine.
+- Fixed releasing the trigger in full auto skipping the last shell ejection or slide lock.
+- Fixed inventory icons sometimes showing a loaded pistol with its slide locked back.
+
 ## 1.2.0
 
 For SPT 4.1 (EFT 0.16.9.40743), optionally with Fika 2.4.x.
@@ -11,7 +26,7 @@ For SPT 4.1 (EFT 0.16.9.40743), optionally with Fika 2.4.x.
 - Fixed several weapon compatibility, animation and inventory issues.
 - Fika compatibility maintained.
 
-Currently supports magazine-fed pistols only. Revolver support is planned for v1.3.0.
+Currently supports magazine-fed pistols only.
 
 ## 1.1.1
 

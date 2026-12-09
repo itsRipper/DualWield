@@ -3,9 +3,6 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// R reload: after the left pistol is holstered and the pair released, the native
-// reload owns the left arm. This eases it from the holstered pose into the native
-// one along the authored "release" curve instead of snapping on the first frame.
 internal sealed class LeftArmHandoff
 {
     private readonly NativeArmRetarget _arms;

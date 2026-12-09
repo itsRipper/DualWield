@@ -83,7 +83,7 @@ internal static class ReloadClipChecks
             Has(M(runtime, "Unpair"), "EndOffhandReloadPresentation") && Has(M(runtime, "Unpair"), "ReleaseOffhandService")
             && Has(M(runtime, "ReleaseOffhandService"), "Restore"));
         check("Presentation overrides are bracketed around native evaluation",
-            Has(M(runtime, "BeforeNativeFrame"), "BeforeNativePose") && Has(M(runtime, "AfterVisualPass"), "Apply"));
+            Has(M(runtime, "ApplyBeforeNativeFrame"), "BeforeNativePose") && Has(M(runtime, "AfterVisualPass"), "Apply"));
         check("Verified left reload refreshes the offhand view in place instead of redrawing it",
             Has(M(runtime, "ObserveOffhandMagazineReload"), "RefreshPairInPlace") && Has(M(runtime, "RefreshPairInPlace"), "TryPair"));
         check("Choreography clips are embedded in the plugin",

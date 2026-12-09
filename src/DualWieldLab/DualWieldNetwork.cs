@@ -5,16 +5,9 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// The left pistol of a dual-wield pair as other machines need it. The owning machine publishes
-// its own pair; a network integration (DualWieldLab.Fika) carries the data and hands it to the
-// observed copy of that player. This assembly references no network library.
-//
-// Native EFT inventory transactions the pair runs (magazine swaps, chambering) are already
-// replicated by the network layer's inventory synchronisation. What is not: rounds the left
-// pistol fires (native Shot consumes them without an inventory operation, as on any hands
-// controller), its malfunction, heat and wear, its fire mode, and the fact that a second pistol
-// is held at all. Those travel as a state snapshot of the left weapon.
-// OffhandAction and OffhandSnapshot: OffhandSnapshot.cs.
+// Native inventory transactions are replicated by the network layer; what is not travels as a snapshot: rounds the left
+// pistol fires (native Shot consumes
+// them without an inventory operation), malfunction, heat, wear, fire mode and the fact that a second pistol is held.
 
 public struct OffhandShot
 {
@@ -26,39 +19,34 @@ public struct OffhandShot
 
 public static class DualWieldNetwork
 {
-    // The contract a network add-on is built against (this class and the snapshot fields). A
-    // property, not a constant, so an add-on reads the value of the runtime actually installed.
-    public static int ApiVersion => 3;
+    public static int ApiVersion => 4;
 
-    // For network layers whose observed players do not run Player.VisualPass (Fika's ObservedPlayer
-    // runs its own third-person pass, with the same IkProcess/IkApply): call these around that pass.
-    // Before restores the right pistol's native pose, after places the left pistol and arm.
+    // For network layers whose observed players do not run Player.VisualPass (Fika's ObservedPlayer has its own
+    // third-person
+    // pass): call these around it. Before restores the right pistol's native pose, after places the left pistol and
+    // arm.
     public static void BeforeObservedPass(Player player) => RemoteDualPistols.BeforeVisualPass(player);
 
     public static void AfterObservedPass(Player player) => RemoteDualPistols.AfterPass(player, "observed pass");
 
-    // Raised on the owning machine. The shot event carries the snapshot taken after the shot.
     public static event Action<OffhandSnapshot>? LocalStateChanged;
     public static event Action<OffhandSnapshot, OffhandShot>? LocalShot;
 
-    // Set by a network integration once its packets are registered. In a cooperative session the
-    // pair is refused without it: a second weapon that only one machine knows about would fire
-    // unseen rounds and leave every other copy of the inventory with ammunition it no longer has.
+    // Set by a network integration once its packets are registered. In a cooperative session the pair is refused
+    // without
+    // it: a second weapon only one machine knows would fire unseen rounds and desync every other inventory copy.
     public static bool ReplicationReady { get; set; }
 
     internal static Action<string>? Log;
 
-    // This machine's current state for peers that start their raid, reconnect or ask: the last
-    // published snapshot (without its action cue), or "not paired" when nothing was published. Sent
-    // even when not paired, so a peer that still holds this player's state from before a reconnect
-    // drops a pair that ended.
+    // The last published snapshot (without its action cue) for peers that start their raid, reconnect or ask. Sent even
+    // when not paired, so a peer holding stale state from before a reconnect drops a pair that ended.
     public static OffhandSnapshot CurrentLocalState()
     {
         if (_published) return _lastPublished;
         return new OffhandSnapshot { WeaponId = "", ChamberAmmo = "", MagazineId = "", Session = SessionId, Sequence = ++_sequence };
     }
 
-    // Per game process: never 0, so a default (empty) snapshot never matches a real session.
     internal static readonly int SessionId = new System.Random().Next(1, int.MaxValue);
 
     public static void ApplyRemoteState(Player player, OffhandSnapshot snapshot)
@@ -100,8 +88,6 @@ public static class DualWieldNetwork
         return snapshot;
     }
 
-    // Publishes when the pair or the left pistol changed since the last publication. Comparing a
-    // handful of values runs every frame; a packet is sent only for a real change.
     internal static void PublishIfChanged(Weapon? left, bool paired, OffhandAction action = OffhandAction.None)
     {
         if (!HasSubscribers) return;
@@ -109,8 +95,6 @@ public static class DualWieldNetwork
         if (!RemoteSyncPolicy.ShouldPublish(_published, snapshot, _lastPublished)) return;
         snapshot.Sequence = ++_sequence;
         _published = true;
-        // The action cue goes out with this publication only; the kept state (re-announced on
-        // request or reconnect) carries none.
         _lastPublished = RemoteSyncPolicy.Kept(snapshot);
         LocalStateChanged?.Invoke(snapshot);
     }

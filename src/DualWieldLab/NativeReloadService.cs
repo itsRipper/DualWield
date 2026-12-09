@@ -7,9 +7,6 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// The existing active native controller owns the entire right reload. Pistols
-// retain their original addresses; only the native magazine operation may move
-// magazines/cartridges. The left reload is InactiveMagazineReload.
 internal sealed class NativeReloadService
 {
     private enum Stage { Idle, WaitingForTarget, Reloading, WaitingForMain }
@@ -46,7 +43,6 @@ internal sealed class NativeReloadService
     {
         if (Active) return false;
         ReloadWasVerified = false;
-        // Refuse before native reads, callbacks or any service/presentation state.
         if (hand == PistolHand.Offhand)
         {
             onDiagnostic?.Invoke("DW_RELOAD_REFUSED hand=Offhand reason=in_place_native_lifecycle_unverified weapon_relocations=0");
@@ -195,7 +191,7 @@ internal sealed class NativeReloadService
 
     private bool TryPlanReload(Weapon target, out string refusal)
     {
-        bool planned = Plan(_player!, target, _magazines, out _oldMagazine, out _nextMagazine, out _oldMagazineDestination, out refusal);
+        bool planned = Plan(_player!, target, _magazines, null, out _oldMagazine, out _nextMagazine, out _oldMagazineDestination, out refusal);
         if (planned) Trace("candidate_planned");
         return planned;
     }
@@ -204,12 +200,11 @@ internal sealed class NativeReloadService
     internal const string NoRoomForOldMagazine = "No room for the right pistol's old magazine.";
     internal const string UnsupportedMechanism = "This reload mechanism can eject chamber ammunition and is not supported by the paired reload audit.";
 
-    // The same plan without starting anything, so a refused reload never animates.
-    internal static string? Preflight(Player player, Weapon target, List<Magazine> buffer, out Magazine? next)
-        => Plan(player, target, buffer, out _, out next, out _, out string refusal) ? null : refusal;
+    internal static string? Preflight(Player player, Weapon target, List<Magazine> buffer, out Magazine? next, Magazine? exclude = null)
+        => Plan(player, target, buffer, exclude, out _, out next, out _, out string refusal) ? null : refusal;
 
-    private static bool Plan(Player player, Weapon target, List<Magazine> magazines, out Magazine? old, out Magazine? planned,
-        out GridItemAddress? oldDestination, out string refusal)
+    private static bool Plan(Player player, Weapon target, List<Magazine> magazines, Magazine? exclude,
+        out Magazine? old, out Magazine? planned, out GridItemAddress? oldDestination, out string refusal)
     {
         refusal = "";
         old = target.GetCurrentMagazine();
@@ -222,11 +217,9 @@ internal sealed class NativeReloadService
         Slot magazineSlot = target.GetMagazineSlot();
         Magazine current = target.GetCurrentMagazine();
         string lastRefusal = NoSpareMagazine;
-        // FirearmHandsInputTranslator.ReloadExternalMagazine: the fullest reachable magazine that fits.
-        // An empty well is an insert: no old magazine to store.
         foreach (Magazine next in magazines)
         {
-            if (ReferenceEquals(next, current) || next.Parent?.Container.ParentItem is Weapon) continue;
+            if (ReferenceEquals(next, current) || ReferenceEquals(next, exclude) || next.Parent?.Container.ParentItem is Weapon) continue;
             var nativeFit = ItemManipulator.CheckMoveIgnoringTargetItem(next, magazineSlot, player.InventoryController);
             if (nativeFit.Failed) continue;
             GridItemAddress? destination = current == null ? null : player.Equipment.GetPrioritizedGridsForUnloadedObject()

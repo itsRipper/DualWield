@@ -2,8 +2,6 @@ namespace DualWieldLab;
 
 internal enum PresentationRecoveryDecision { Defer, Report, Reject }
 
-// A narrowly classified unavailable native pose can settle on a later frame.
-// This policy neither validates nor excuses controller or inventory failures.
 internal sealed class PresentationRecovery
 {
     internal const int MaximumUnavailableFrames = 120;

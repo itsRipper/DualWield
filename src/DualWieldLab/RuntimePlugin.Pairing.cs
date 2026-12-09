@@ -24,8 +24,6 @@ public sealed partial class RuntimePlugin
         return true;
     }
 
-    // The draw pair takes native input once the controller is idle and the hands translator is
-    // bound to it (two frames, as for any native readiness here).
     private void FinishDualDraw()
     {
         if (_player == null || _primary == null) return;
@@ -66,14 +64,12 @@ public sealed partial class RuntimePlugin
             Unpair("Manual unpair");
             _holsterPairing.SuppressUntilHandsChange();
         }
-        else if (_offhandReload != null) Notify("Wait for the left reload to finish.");
+        else if (_offhandReload != null || _arcadeLeftMagazine != null) Notify("Wait for the left reload to finish.");
         else if (owner.Player != null && _holsterPairing.SelectRightHolsterForPair(owner.Player, "manual"))
             SetStatus("Drawing the right-holster pistol; dual wield follows.");
         else if (!_faulted && !_pairing) TryPair();
     }
 
-    // drawing: the native pistol draw is in progress (automatic pairing). The presentation is
-    // built now and follows the draw; native input binds in FinishDualDraw once it is idle.
     private void TryPair(Weapon? exactOffhand = null, bool drawing = false)
     {
         if (_pairing || _player != null || _contextObject != null) return;
@@ -82,7 +78,6 @@ public sealed partial class RuntimePlugin
         {
             if (!Singleton<GameWorld>.Instantiated) throw new InvalidOperationException("No raid world.");
             GameWorld world = Singleton<GameWorld>.Instance;
-            // A Fika raid is a network session even when hosted alone; the hideout range is not.
             string? networkRefusal = NetworkSessionPolicy.PairRefusal(HasFika(), world is HideoutGameWorld, DualWieldNetwork.ReplicationReady);
             if (networkRefusal != null) throw new InvalidOperationException(networkRefusal);
             if (_cooldownWorld != world) { _cooldowns.Clear(); _cooldownWorld = world; }
@@ -124,9 +119,6 @@ public sealed partial class RuntimePlugin
                 input.ValidateShortcuts(_settings.PairShortcut.Value, _settings.ReloadOffhand.Value, _settings.ModeOffhand.Value, new KeyboardShortcut(_settings.LeftModifier.Value));
                 if (!PairedInput.AllowsGameplay(input.Owner)) throw new InvalidOperationException("Native gameplay input is suppressed.");
             }
-            // The left holster (a real equipment slot added by the dual-holster mods) is the
-            // offhand's place; otherwise the backpack. Stash, secure container, pockets and all
-            // other profile data are deliberately excluded.
             Slot? leftHolster = player.Equipment.Slots.FirstOrDefault(s => s.ID == HolsterAutoPairing.LeftHolsterSlot);
             Weapon[] candidates;
             if (leftHolster?.ContainedItem is Weapon holstered && WeaponCompatibility.IsCandidate(holstered) && holstered.Id != primary.Item.Id
@@ -178,7 +170,6 @@ public sealed partial class RuntimePlugin
             if (prefab == null) throw new InvalidOperationException("The offhand model has no WeaponPrefab.");
             prefab.Parent(null);
             _prefab = prefab;
-            // Essential parts are checked before any presentation or shot state exists.
             PrefabPart modelParts = PrefabProbe.Inspect(_model, prefab);
             string? modelRefusal = PrefabRequirements.Refusal(modelParts);
             if (modelRefusal != null)
@@ -192,9 +183,7 @@ public sealed partial class RuntimePlugin
                 _colliderStates.Add((collider, collider.enabled));
                 collider.enabled = false;
             }
-            // Owns idle sampling, parenting and native layers. ResetStatesToDefault leaves the
-            // SPAWN frame (gun lowered); the rig samples the native idle instead.
-            // Pose caches follow each pistol's assembled geometry.
+            // ResetStatesToDefault leaves the SPAWN frame (gun lowered); the rig samples the native idle instead.
             string rightGeometry = WeaponGeometry.Key(primary.Item);
             _visualRig = OffhandVisualRig.Create(_model, prefab, primary, rightGeometry, rightGeometry + "|" + WeaponGeometry.Key(secondary));
             modelParts = (modelParts & ~PrefabProbe.AnimatorParts) | PrefabProbe.InspectAnimator(_model);
@@ -209,15 +198,15 @@ public sealed partial class RuntimePlugin
                 _shot.WeaponLn, out _animationProfile))
                 throw new InvalidOperationException("Native recoil/assembled geometry cannot form a supported pistol animation profile.");
             _animation = new PistolAnimationState(_animationProfile);
-            // The native draw carries both pistols in; the procedural draw-in is for a pair made
-            // with a pistol already in hands.
             if (drawing) _animation.Reset(drawIn: false);
+            _offhandRecoil = OffhandRecoil.Create(player.ProceduralWeaponAnimation);
             _handPose = OffhandHandPose.Create(player, primary, prefab, secondary, rightGeometry);
             if (_handPose != null)
             {
                 _handPose.PresentationFollowsGun = _visualRig.NativeClip != null;
                 _handPose.SelectorAnimated = PrefabRequirements.SelectorAnimated(modelParts);
             }
+            ApplyArcadePresentation();
             _dualAiming = _settings.ReadyAim.Value;
             _reportedVisualPhase = -1;
             _poseReportPending = false;
@@ -245,7 +234,6 @@ public sealed partial class RuntimePlugin
         finally { _pairing = false; }
     }
 
-    // One log line per pairing attempt that reached the model.
     private void LogCompatibility(Weapon offhand, PrefabPart parts)
     {
         LogDiagnostic("DW_COMPAT side=left tpl=" + offhand.StringTemplateId + " name=" + offhand.LocalizedShortName()
@@ -254,7 +242,6 @@ public sealed partial class RuntimePlugin
             + " degraded=" + PrefabRequirements.Describe(PrefabRequirements.MissingOptional(parts, offhand.WeapFireType.Length > 1)));
     }
 
-    // A failure after an inventory mutation stops this pair for the raid.
     private void QuarantinePair(Weapon main, Weapon offhand, string reason)
     {
         _quarantine.Add(main.Id.ToString(), offhand.Id.ToString());
@@ -263,7 +250,6 @@ public sealed partial class RuntimePlugin
         Notify("DualWield stopped this pistol pair for the rest of the raid after an error; other pistols can still be paired.");
     }
 
-    // Reported once per session, not on every attempt.
     private void NotifyCompatibilityOnce(string reason)
     {
         if (_compatibilityNotices.Add(reason)) Notify("DualWield: " + reason);
@@ -273,23 +259,25 @@ public sealed partial class RuntimePlugin
     {
         if (_unpairing) return;
         _inspect = InspectPhase.None;
-        // Covers the per-frame "Inventory opened" stop as well as the native UI patch.
+        _arcadeExamine.Cancel();
+        _inspectMirrored = false;
         if (_player != null && _player.IsInventoryOpened)
             _holsterPairing.RememberPairForInventory(_player, _input?.Owner, _primary?.Item, _secondary);
         _offhandReload?.Interrupt(reason);
         EndOffhandReloadPresentation();
         ReleaseOffhandService();
         if (_settings.Diagnostics.Value) Logger.LogInfo("DW_UNPAIR reason=" + reason + " reload_return=" + _reloadReturn.State);
-        if (ReloadVisualTransition || _reloadReturn.Active) CancelReload(reason);
+        if (ReloadVisualTransition || _reloadReturn.Active || _arcadeReload != null) CancelReload(reason);
+        ReleaseArcadeLowering();
         _unpairing = true;
         _poseRecovery.ObserveValid();
         try
         {
-            // Remove from callbacks first. Native IK runs normally again on its next update.
             try
             {
                 if (_primary != null) _primary.OnShot -= OnPrimaryShot;
                 StopPrimaryTrigger();
+                ResetArcadeInput();
                 if (_primary != null && !_primary.Destroyed && _primary.CurrentOperation is Player.FirearmController.AutomaticFireOperation automatic)
                     automatic.SwitchToIdling();
             }
@@ -309,6 +297,8 @@ public sealed partial class RuntimePlugin
             _dualAiming = false;
             _animation?.Reset(false);
             _animation = null;
+            _offhandRecoil = null;
+            _selectorHold.Forget();
             _animationProfile = default;
             try { _handPose?.Restore(); }
             catch (Exception e) { Logger.LogError("Hand pose restore: " + e); }
@@ -337,8 +327,9 @@ public sealed partial class RuntimePlugin
         finally { _unpairing = false; }
     }
 
-    // WeaponPrefab.ReturnToPool resets animator states but not layer weights; a locked-back slide
-    // (Catch layer weight 1) would otherwise show on the next pooled copy, e.g. an inventory icon.
+    // WeaponPrefab.ReturnToPool resets animator states but not layer weights: a locked-back slide (Catch layer weight
+    // 1)
+    // would show on the next pooled copy, e.g. an inventory icon.
     private static void ReturnOffhandModel(GameObject model, WeaponPrefab? prefab)
     {
         prefab?.FirearmsAnimator?.SetBoltCatch(false);
@@ -348,7 +339,7 @@ public sealed partial class RuntimePlugin
     bool IPairingHost.Faulted => _faulted;
     bool IPairingHost.Pairing => _pairing;
     bool IPairingHost.ReloadBusy => ReloadBusy;
-    bool IPairingHost.OffhandReloadPending => _offhandReload != null;
+    bool IPairingHost.OffhandReloadPending => _offhandReload != null || _arcadeLeftMagazine != null;
     bool IPairingHost.IsPairedWith(Player player) => _player == player && _primary != null && _secondary != null;
     Weapon? IPairingHost.PairedMain => _primary?.Item;
     Weapon? IPairingHost.PairedOffhand => _secondary;

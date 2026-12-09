@@ -2,13 +2,13 @@ using System;
 using System.Collections.Generic;
 using EFT;
 using AnimationSystem;
+using EFT.CameraControl;
 using UnityEngine;
 using NQuaternion = System.Numerics.Quaternion;
+using static DualWieldLab.NumericsConversion;
 
 namespace DualWieldLab;
 
-// Only an evaluated, nonfinite pose is recoverable. Destroyed bones, ownership
-// changes and programming errors still take the ordinary fail-safe path.
 internal sealed class NativePoseUnavailableException : Exception
 {
     internal NativePoseUnavailableException(string invariant) : base(invariant) { }
@@ -24,7 +24,6 @@ internal sealed class NativeArmRetarget
     }
 
     private static readonly string[] ArmNames = { "Upperarm", "Forearm1", "Forearm2", "Forearm3", "Palm" };
-    // Zero-based digit index of the index (trigger) finger: HumanLDigit2x.
     internal const int TriggerFingerIndex = 1;
     private readonly Transform _body;
     private readonly Player _player;
@@ -46,15 +45,11 @@ internal sealed class NativeArmRetarget
     private Quaternion _sourceLookBody;
     private Vector3 _rightPalmInLook;
     private Vector3 _leftPalmInLook;
-    // While the source is held (a right fire-mode clip) EFT still animates
-    // both shoulders, so a held pose re-applied around them drifts. The held target keeps the last
-    // live frame's shoulder centre relative to the shoulders' common parent (body motion and sway,
-    // not the right arm's own motion) and its palm offset in the look frame, so it turns with the
-    // view exactly as the live target does: the ribcage follows yaw but only part of a pitch.
+    // While the source is held (a right fire-mode clip) EFT still animates both shoulders, so the held target is kept
+    // relative to the shoulders' parent and the look frame.
     private readonly Transform _shoulderParent;
     private Vector3 _centreInParent, _palmInLookHeld, _releaseCentreInParent, _releasePalmInLook;
     private bool _palmTargetStored, _sourceHeld;
-    // A hold ends by easing from the held target back to the live one.
     private const float ReleaseSeconds = .15f;
     private const float MaxHeldDeviation = .2f;
     internal int HeldTargetRejections { get; private set; }
@@ -76,7 +71,6 @@ internal sealed class NativeArmRetarget
             if (_sourceHeld && _palmTargetStored)
             {
                 Vector3 held = _shoulderParent.TransformPoint(_centreInParent) + _player.TargetHandsRotation * _palmInLookHeld;
-                // Never let a held target pull the hand far from where the live pose would put it.
                 if ((held - target).sqrMagnitude <= MaxHeldDeviation * MaxHeldDeviation) return held;
                 HeldTargetRejections++;
             }
@@ -94,9 +88,23 @@ internal sealed class NativeArmRetarget
         return (Time.time - _releaseStartedAt) / ReleaseSeconds;
     }
 
-    private Vector3 LivePalmTarget()
+    // Arcade mirrors about the camera plane (RuntimePlugin.StanceFrame), Classic about the shoulders' centre plane.
+    internal bool MirrorAboutCamera { get; set; }
+
+    internal Vector3 MirrorCentre()
     {
         Vector3 centre = (_left[0].position + _right[0].position) * .5f;
+        Transform? anchor = MirrorAboutCamera ? _player.CameraPosition : null;
+        if (anchor == null) return centre;
+        Vector3 right = _player.TargetHandsRotation * Vector3.right, eye = anchor.position;
+        System.Numerics.Vector3 moved = NativeArmRetargetMath.CentreOnPlane(new System.Numerics.Vector3(centre.x, centre.y, centre.z),
+            new System.Numerics.Vector3(eye.x, eye.y, eye.z), new System.Numerics.Vector3(right.x, right.y, right.z));
+        return new Vector3(moved.X, moved.Y, moved.Z);
+    }
+
+    private Vector3 LivePalmTarget()
+    {
+        Vector3 centre = MirrorCentre();
         System.Numerics.Vector3 reflected = NativeArmRetargetMath.ReflectPalm(
             new System.Numerics.Vector3(_rightPalmInLook.x, _rightPalmInLook.y, _rightPalmInLook.z));
         Vector3 local = Vector3.Lerp(new Vector3(reflected.X, reflected.Y, reflected.Z), _leftPalmInLook, _nativeLocomotionWeight);
@@ -108,9 +116,13 @@ internal sealed class NativeArmRetarget
     internal int FingerCount => _left.Length - ArmNames.Length;
     internal Transform LeftUpperArm => _left[0];
     internal Transform LeftElbow => _left[1];
+    internal Transform LeftForearm2 => _left[2];
+    internal Transform LeftForearm3 => _left[3];
     internal Transform LeftPalm => _left[4];
+    internal int HandBoneCount => _left.Length - 4;
+    internal Transform HandBone(bool left, int index) => (left ? _left : _right)[4 + index];
     internal Transform RightPalm => _right[4];
-    // finger 1 = thumb .. 5; segment 1..3 (native HumanLDigit<finger><segment>).
+    // finger 1 = thumb .. 5; segment 1..3 (native HumanLDigit<finger><segment>)
     internal Transform LeftDigit(int finger, int segment) => _left[ArmNames.Length + (finger - 1) * 3 + segment - 1];
     internal Transform RightUpperArm => _right[0];
     internal Transform RightElbow => _right[1];
@@ -235,10 +247,10 @@ internal sealed class NativeArmRetarget
         _ownGrip = true;
     }
 
-    // The left fingers follow the right fingers' motion away from this reference, so it must be
-    // the right hand's native IDLE grip. Captured at pairing it is only valid when the pair is
-    // made at idle; a pair built during the native draw re-captures it at the first idle frame
-    // (or starts from a template's earlier idle capture). Call after the native evaluation.
+    // The left fingers follow the right fingers' motion away from this reference, so it must be the right hand's native
+    // IDLE grip: a pair built during the native draw re-captures it at the first idle frame (or starts from a
+    // template's
+    // earlier capture). Call after the native evaluation.
     internal Quaternion[] CaptureRightGripReference()
     {
         var reference = new Quaternion[_right.Length];
@@ -271,14 +283,13 @@ internal sealed class NativeArmRetarget
                 + " palms=" + _left[4].name + "/" + _right[4].name
                 + " movement=" + _player.MovementContext.CurrentState.Name);
         }
-        // The left mirrors the right arm without EFT's procedural recoil on the right weapon root.
-        bool recoil = PrimaryRecoil(out Vector3 recoilPivot, out Quaternion recoilUndo, out Vector3 recoilOffset);
+        bool recoil = TryPrimaryRecoilUndo(out Vector3 recoilPivot, out Quaternion recoilUndo, out Vector3 recoilOffset);
         if (_sourceHeld && !holdSource) { _releaseCentreInParent = _centreInParent; _releasePalmInLook = _palmInLookHeld; _releasePending = true; }
         _sourceHeld = holdSource;
         if (!holdSource)
         {
             _sourceLookBody = inverseBody * look;
-            Vector3 centre = (_left[0].position + _right[0].position) * .5f;
+            Vector3 centre = MirrorCentre();
             Vector3 rightPalm = recoil ? recoilPivot + recoilUndo * (_right[4].position - recoilPivot) - recoilOffset : _right[4].position;
             _rightPalmInLook = Quaternion.Inverse(look) * (rightPalm - centre);
             _leftPalmInLook = Quaternion.Inverse(look) * (_left[4].position - centre);
@@ -288,8 +299,6 @@ internal sealed class NativeArmRetarget
             if (!holdSource)
             {
                 _leftSourceBody[i] = inverseBody * _left[i].rotation;
-                // The palm and fingers move rigidly with the recoiling weapon root; the upper arm and
-                // forearm only bend with it, and the arm solve re-aims them at the target.
                 _rightSourceBody[i] = inverseBody * (recoil && i >= 4 ? recoilUndo * _right[i].rotation : _right[i].rotation);
                 _rightLocalSource[i] = _right[i].localRotation;
             }
@@ -312,9 +321,9 @@ internal sealed class NativeArmRetarget
             NativeLocomotionPhase = animator.GetCurrentAnimatorStateInfo(PlayerAnimator.BASE_LAYER_INDEX).normalizedTime;
             if (animator.IsInTransition(PlayerAnimator.BASE_LAYER_INDEX))
             {
-                // EFT's UnityAnimatorWrapper interface method throws unconditionally.
-                // Use its supported Unity Animator, retaining the native fast-animator
-                // implementation for wrappers that actually implement this contract.
+                // EFT's UnityAnimatorWrapper interface method throws unconditionally: use its Unity Animator, keeping
+                // the native
+                // fast-animator implementation for wrappers that implement the contract.
                 float transition = Mathf.Clamp01(animator is UnityAnimatorWrapper unity
                     ? unity.Animator.GetAnimatorTransitionInfo(PlayerAnimator.BASE_LAYER_INDEX).normalizedTime
                     : animator.GetTransitionNormalizedTime(PlayerAnimator.BASE_LAYER_INDEX));
@@ -326,22 +335,18 @@ internal sealed class NativeArmRetarget
             _nativeLocomotionRequested = requested;
             _nativeLocomotionActive = _nativeLocomotionWeight > 0f;
         }
-        // Only the native pass stores the target a later hold keeps; other readers (diagnostics)
-        // may see the arms in another state.
         if (!holdSource)
         {
-            Vector3 centre = (_left[0].position + _right[0].position) * .5f;
+            Vector3 centre = MirrorCentre();
             _centreInParent = _shoulderParent.InverseTransformPoint(centre);
             _palmInLookHeld = Quaternion.Inverse(_player.TargetHandsRotation) * (LivePalmTarget() - centre);
             _palmTargetStored = true;
         }
     }
 
-    // EFT's first-person recoil (ProceduralWeaponAnimation.ApplyPosition, ApplyComplexRotation):
-    // the weapon root is offset by the shot effect's hand + weapon position recoil, then rotated
-    // about the recoil pivot by its hand + weapon rotation recoil. The right hand follows that root.
-    // Out: the world rotation undoing the recoil about the pivot, then the world offset to remove.
-    private bool PrimaryRecoil(out Vector3 pivot, out Quaternion undo, out Vector3 offset)
+    // EFT's first-person recoil (ProceduralWeaponAnimation.ApplyPosition, ApplyComplexRotation): the root is offset by
+    // the recoil, then rotated about the recoil pivot.
+    internal bool TryPrimaryRecoilUndo(out Vector3 pivot, out Quaternion undo, out Vector3 offset)
     {
         pivot = offset = Vector3.zero; undo = Quaternion.identity;
         var pwa = _player.ProceduralWeaponAnimation;
@@ -349,11 +354,11 @@ internal sealed class NativeArmRetarget
         if (pwa == null || root == null || root.parent == null || pwa.IsMountedState
             || !PrimaryRecoilSample.TryGet(pwa, out Vector3 rotation, out Vector3 position)) return false;
         if (!Finite(rotation) || !Finite(position) || (rotation.sqrMagnitude < 1e-8f && position.sqrMagnitude < 1e-10f)) return false;
-        // EFT builds the rotation from the pre-recoil root rotation; one refinement from the final one.
         Quaternion final = root.rotation;
+        // EFT builds the rotation from the pre-recoil root rotation: one refinement from the final one.
         Quaternion kick = Quaternion.Euler(final * rotation);
         kick = Quaternion.Euler((Quaternion.Inverse(kick) * final) * rotation);
-        // The pivot rides on the root, so it is where it was before the recoil rotation.
+        // The pivot rides on the root, so it sits where it was before the recoil rotation.
         pivot = root.position + final * pwa.HandsContainer.RecoilPivot;
         undo = Quaternion.Inverse(kick);
         offset = root.parent.TransformVector(position);
@@ -372,8 +377,8 @@ internal sealed class NativeArmRetarget
             for (int i = ArmNames.Length; i < _right.Length; i++)
             {
                 int parent = (i - ArmNames.Length) % 3 == 0 ? 4 : i - 1;
-                // The index finger (digit 2) is the trigger finger: the right trigger pull must not
-                // pull the left trigger finger too, so it keeps its own grip (no right motion).
+                // The index finger (digit 2) is the trigger finger: the right trigger pull must not pull the left one,
+                // so it keeps its own grip.
                 bool triggerFinger = (i - ArmNames.Length) / 3 == TriggerFingerIndex;
                 NQuaternion local = NativeArmRetargetMath.ApplyGripMotion(ToNumerics(_rightGripReference[i]),
                     ToNumerics(_ownSelector && _ownGripDonors[i] != null ? _ownGripDonors[i].localRotation : _ownGripReference[i]),
@@ -405,8 +410,6 @@ internal sealed class NativeArmRetarget
         CommitOverrides();
     }
 
-    // Right-arm writes are bracketed like the left: saved after native evaluation,
-    // restored before the next one. Call after ApplyRightToLeft in the same pass.
     internal void BeginRightOverride()
     {
         if (_restored || _rightApplied) return;
@@ -414,7 +417,6 @@ internal sealed class NativeArmRetarget
         _rightApplied = true;
     }
 
-    // 0 = bind-pose (open) fingers, 1 = the live native grip.
     internal void ApplyRightFingerCurl(float curl)
     {
         if (!_rightApplied) return;
@@ -427,12 +429,18 @@ internal sealed class NativeArmRetarget
         }
     }
 
+    internal int RightChainLength => _right.Length;
+
     internal void CopyLeftLocal(Quaternion[] buffer)
     {
         for (int i = 0; i < _left.Length; i++) buffer[i] = _left[i].localRotation;
     }
 
-    // weight 0 = the supplied pose, 1 = whatever the left arm currently holds.
+    internal void CopyRightLocal(Quaternion[] buffer)
+    {
+        for (int i = 0; i < _right.Length; i++) buffer[i] = _right[i].localRotation;
+    }
+
     internal void BlendLeftFrom(Quaternion[] from, float weight)
     {
         if (_restored) return;
@@ -440,6 +448,16 @@ internal sealed class NativeArmRetarget
         weight = Mathf.Clamp01(weight);
         for (int i = 0; i < _left.Length; i++)
             _left[i].localRotation = Quaternion.Slerp(from[i], _left[i].localRotation, weight);
+        CommitOverrides();
+    }
+
+    internal void BlendRightFrom(Quaternion[] from, float weight)
+    {
+        if (_restored) return;
+        if (!_rightApplied) { SaveSide(_left.Length); _rightApplied = true; }
+        weight = Mathf.Clamp01(weight);
+        for (int i = 0; i < _right.Length; i++)
+            _right[i].localRotation = Quaternion.Slerp(from[i], _right[i].localRotation, weight);
         CommitOverrides();
     }
 
@@ -498,7 +516,6 @@ internal sealed class NativeArmRetarget
         _restored = true;
     }
 
-    private static NQuaternion ToNumerics(Quaternion q) => new NQuaternion(q.x, q.y, q.z, q.w);
 
     private static bool Finite(Vector3 v) => !(float.IsNaN(v.x) || float.IsInfinity(v.x)
         || float.IsNaN(v.y) || float.IsInfinity(v.y) || float.IsNaN(v.z) || float.IsInfinity(v.z));

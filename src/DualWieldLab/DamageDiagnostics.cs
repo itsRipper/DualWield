@@ -8,8 +8,6 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// Optional bounded observations. No damage is modified, no target scans are used,
-// and log formatting/I/O belongs to the caller outside the native shot callbacks.
 internal static class DamageDiagnostics
 {
     private const int Capacity = 64;

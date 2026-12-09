@@ -5,10 +5,8 @@ using BepInEx.Configuration;
 
 namespace DualWieldLab;
 
-// One-time copy of a renamed plugin's settings from its previous BepInEx configuration file.
-// BepInEx creates a plugin's file on its first Bind, so the caller records whether the file
-// existed before binding: an existing file is never overwritten with legacy values. The legacy
-// file is renamed with a ".migrated" suffix afterwards and kept as a backup.
+// BepInEx creates a plugin's file on its first Bind, so the caller records whether it existed before binding; an
+// existing file is never overwritten.
 internal static class ConfigMigration
 {
     internal const string BackupSuffix = ".migrated";
@@ -23,7 +21,6 @@ internal static class ConfigMigration
         internal string Value { get; }
     }
 
-    // Same line rules as ConfigFile.Reload; lines it would skip silently are reported instead.
     internal static List<Entry> Parse(IEnumerable<string> lines, out List<int> unreadableLines)
     {
         var entries = new List<Entry>();
@@ -45,8 +42,6 @@ internal static class ConfigMigration
 
     private static string Normalize(string value) => value.Replace(" ", string.Empty).ToLowerInvariant();
 
-    // renamed: "OldSection/OldKey" -> "NewSection/NewKey", or -> "" to leave a setting at its default.
-    // Legacy settings the plugin no longer binds are left out; missing ones keep their defaults.
     internal static Outcome Apply(ConfigFile config, bool fileExistedBeforeBind, string legacyFileName,
         IReadOnlyDictionary<string, string> renamed, Action<string> info, Action<string> warn)
     {

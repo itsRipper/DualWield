@@ -4,13 +4,9 @@ using System.IO;
 
 namespace DualWieldLab;
 
-// Both plugins hook EFT internals that change between EFT builds, so they only run on the EFT
-// build SPT 4.1 uses, whichever SPT 4.1 release installed it. Patch setup still fails closed if
-// a hooked member is missing.
 internal static class SupportedGame
 {
     internal const string Build = "0.16.9.40743";
-    // Assembly-CSharp of SPT 4.1.6, accepted even if the file version cannot be read.
     private static readonly Guid Inspected = new Guid("cc2d80b0-6d5b-4cb1-a581-6d2cc901d4c7");
 
     internal static string Running()

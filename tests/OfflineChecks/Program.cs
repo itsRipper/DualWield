@@ -17,7 +17,7 @@ IEnumerable<TypeDefinition> AllTypes(IEnumerable<TypeDefinition> types) => types
 IEnumerable<MethodReference> Calls(MethodDefinition m) => m.HasBody ? m.Body.Instructions.Select(i => i.Operand).OfType<MethodReference>() : [];
 bool CallsName(MethodDefinition m, string name) => Calls(m).Any(c => c.Name == name);
 
-string template = "5a7ae0c351dfba0017554310"; // Baseline regression fixture, never a runtime whitelist.
+string template = "5a7ae0c351dfba0017554310"; // Fixture template, never a runtime whitelist.
 Check("Distinct existing Glock pair accepted", PairPolicy.IsDistinctPair("a", "b", template, template));
 Check("Same identity refused", !PairPolicy.IsDistinctPair("a", "a", template, template));
 Check("Empty identity refused", !PairPolicy.IsDistinctPair("", "b", template, template));
@@ -102,7 +102,7 @@ Check("Shot callback submits no duplicate projectile", !Calls(PM(context,"Regist
 Check("Native projectile count and weapon attribution are inspected", PM(context,"RegisterShot").Body.Instructions.Any(i=>i.Operand is FieldReference f && f.Name=="Weapon" && f.DeclaringType.Name=="Shot") && PM(context,"RegisterShot").Body.Instructions.Any(i=>i.Operand is FieldReference f && f.Name=="_projectileCount"));
 Check("Paired ADS interceptors never invoke native aim", !CallsName(PM(runtime,"BeforeSetAim"),"SetAim") && !CallsName(PM(runtime,"BeforeToggleAim"),"ToggleAim"));
 Check("ADS alone does not unpair", !CallsName(PM(runtime,"PairedStopReason"),"get_IsAiming"));
-Check("Pose override bracketed around native evaluation", CallsName(PM(runtime,"BeforeVisualPass"),"BeforeNativeFrame") && CallsName(PM(runtime,"BeforeNativeFrame"),"BeforeNativePose") && CallsName(PM(runtime,"AfterVisualPass"),"CaptureNativePose"));
+Check("Pose override bracketed around native evaluation", CallsName(PM(runtime,"BeforeVisualPass"),"BeforeNativeFrame") && CallsName(PM(runtime,"ApplyBeforeNativeFrame"),"BeforeNativePose") && CallsName(PM(runtime,"AfterVisualPass"),"CaptureNativePose"));
 Check("Actual hand renderer and finger binding resolved at pairing", CallsName(PM(pt["DualWieldLab.NativeArmRetarget"],"Create"),"GetRenderers") && CallsName(PM(pt["DualWieldLab.NativeArmRetarget"],"Create"),"get_bones"));
 Check("Hands restored before model pooling", CallsName(PM(runtime,"Unpair"),"Restore"));
 Check("World/session reference cleanup present", CallsName(PM(runtime,"EndSession"),"Clear") && CallsName(PM(runtime,"EndSession"),"Unpair"));
@@ -110,6 +110,40 @@ Check("Switching preserves per-weapon cooldown", !PM(runtime,"Unpair").Body.Inst
 Check("Damage diagnostics use bounded arrays", pt["DualWieldLab.DamageDiagnostics"].Fields.Count(f=>f.FieldType is ArrayType)==2);
 MultiplayerChecks.Run(Check, project, plugin, game);
 RemoteSyncChecks.Run(Check);
+ArcadeChecks.Run(Check, plugin, project);
+TacticalSyncChecks.Run(Check, plugin);
+StancePoseChecks.Run(Check,plugin);
+SelectorHoldChecks.Run(Check);
+Check("Arcade holds the left pistol and hand while the right plays its own fire-mode clip, before any Arcade placement; Classic keeps its mirror-source hold; unpairing forgets it",
+    CallsName(PM(runtime, "AlignModel"), "HoldLeftForRightSelector") && CallsName(PM(runtime, "AlignModel"), "RecordSelectorHold")
+    && PM(runtime, "AlignModel").Body.Instructions.First(i => i.Operand is MethodReference c && c.Name == "HoldLeftForRightSelector").Offset
+        < PM(runtime, "AlignModel").Body.Instructions.First(i => i.Operand is MethodReference c && c.Name == "TryPartnerPlacement").Offset
+    && CallsName(PM(runtime, "HoldLeftForRightSelector"), "get_PrimarySelectorIsolated")
+    && PM(runtime, "HoldLeftForRightSelector").Body.Instructions.Any(i => i.Operand is FieldReference f && f.Name == "_arcadeActive")
+    && CallsName(PM(runtime, "Unpair"), "Forget"));
+// Closing the game in a raid: Unity has already destroyed the left model's animator, so restoring it would throw.
+Check("Closing the game skips the unpair restore; unloading the plugin in a running game still restores",
+    CallsName(PM(runtime, "OnDestroy"), "Unpair") && PM(runtime, "OnDestroy").Body.Instructions.Any(i => i.Operand is FieldReference f && f.Name == "_quitting")
+    && runtime.Methods.Any(m => m.Name == "OnApplicationQuit"));
+// EFT's FOV compensation compresses the right weapon instance (HandsHierarchy.Self) and the ribcage after the
+// visual pass and undoes it at the end of the frame; the Arcade left pistol hangs under that instance so it is
+// compressed with the right pistol and the arms (OffhandVisualRig.FollowFovCompensation).
+bool ScalesHandsInstance(MethodDefinition m) => m.Body.Instructions.Any(i => i.Operand is FieldReference f && f.Name == "Self" && f.DeclaringType.Name == "TransformLinks") && CallsName(m, "set_localScale");
+var fovStrategy = nt["FirstPersonStrategy"];
+Check("Native FOV compensation scales and resets the primary weapon instance", ScalesHandsInstance(NM(fovStrategy, "ApplyFovAdjustments")) && ScalesHandsInstance(NM(fovStrategy, "ResetFovAdjustments")));
+var lateCalls = Calls(NM(nt["EFT.Player"], "LateUpdate")).Select(c => c.Name).ToList();
+Check("Native FOV compensation runs after the visual pass and before the late arms pass", lateCalls.IndexOf("VisualPass") < lateCalls.IndexOf("StartFovCoroutine") && lateCalls.IndexOf("StartFovCoroutine") < lateCalls.IndexOf("ComplexLateUpdate"));
+var rig = pt["DualWieldLab.OffhandVisualRig"];
+Check("Arcade hangs the left pistol under the compressed weapon instance, Classic and the pool return keep the controller object",
+    rig.Methods.Single(m => m.IsConstructor && !m.IsStatic).Body.Instructions.Any(i => i.Operand is FieldReference f && f.Name == "Self" && f.DeclaringType.Name == "TransformLinks")
+    && CallsName(PM(runtime, "ObserveControlMode"), "ApplyArcadePresentation") && CallsName(PM(runtime, "TryPair"), "ApplyArcadePresentation")
+    && CallsName(PM(runtime, "ApplyArcadePresentation"), "set_FollowFovCompensation")
+    && CallsName(PM(rig, "Restore"), "Attach") && CallsName(PM(rig, "Attach"), "set_localScale"));
+// Posing again inside the compressed hands skews the left arm solve.
+Check("Arcade leaves the late pass alone while EFT's FOV compensation is applied; its fixed-update late pass and Classic still pose",
+    CallsName(PM(runtime, "BeforeLateFrame"), "PosedPassIsCompressed") && CallsName(PM(runtime, "BeforeLateFrame"), "BeforeNativeFrame")
+    && CallsName(PM(runtime, "AfterLateFrame"), "AfterVisualPass") && CallsName(PM(runtime, "PosedPassIsCompressed"), "get_FollowFovCompensation")
+    && CallsName(PM(runtime, "PosedPassIsCompressed"), "get_localScale"));
 MechanismChecks.Run(Check, game, native.MainModule, plugin.MainModule);
 PrefabRequirementChecks.Run(Check, plugin.MainModule, native.MainModule);
 FailureScopeChecks.Run(Check, plugin.MainModule);

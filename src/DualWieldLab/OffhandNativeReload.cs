@@ -1,9 +1,5 @@
 namespace DualWieldLab;
 
-// Records the left pistol's native reload events as they are dispatched. The plugin reacts
-// in Update: the swap is submitted at OnMagOut (an insert as soon as the clip runs), the clip holds at
-// OnMagShow until it settled, and the chamber feed is released at OnAddAmmoInChamber.
-// OnMagHide/OnMagShow only toggle the old magazine's renderers.
 internal sealed class OffhandNativeReload : OffhandShotContext.IReloadEvents
 {
     private readonly OffhandNativeAction _action;

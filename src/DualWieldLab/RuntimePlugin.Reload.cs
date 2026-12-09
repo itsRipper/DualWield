@@ -8,8 +8,8 @@ namespace DualWieldLab;
 
 public sealed partial class RuntimePlugin
 {
-    // Native operations on the left pistol end in Idling.Start, which would write the held
-    // weapon's shared procedural animation; the offhand context only records the state.
+    // Native operations on the left pistol end in Idling.Start, which would write the held weapon's shared procedural
+    // animation; the offhand context only records the state.
     private static bool BeforeIdlingStart(Player.FirearmController.Idling __instance, Action callback)
     {
         if (!(__instance.Controller is OffhandShotContext context)) return true;
@@ -23,9 +23,6 @@ public sealed partial class RuntimePlugin
         return "hold " + modifier + " and press EFT's examine (L) to identify it, then its chamber check (Shift+T) to clear it.";
     }
 
-    // Left examine / chamber check (clears an identified malfunction) / magazine check. The
-    // native operation runs on the left pistol's own context; the right pistol is lowered
-    // only to give the native clip its second hand.
     private void BeginOffhandService(OffhandShotContext.NativeCheck check)
     {
         if (_player == null || _primary == null || _secondary == null || _shot == null || _prefab == null || _input == null) return;
@@ -48,7 +45,6 @@ public sealed partial class RuntimePlugin
         LogDiagnostic("DW_LEFT_SERVICE step=holster check=" + check + " malfunction=" + _secondary.MalfState.State);
     }
 
-    // Update: phase transitions only; the pose is applied in the native visual pass.
     private void AdvanceOffhandService()
     {
         if (_shot == null) return;
@@ -56,7 +52,6 @@ public sealed partial class RuntimePlugin
         var action = _offhandAction;
         if (action == null)
         {
-            // The automatic native malfunction start after a shot needs no second hand.
             if (_shot.NativeActionActive && _shot.NativeActionSeconds > 8f) FinishStuckNativeAction();
             return;
         }
@@ -120,7 +115,6 @@ public sealed partial class RuntimePlugin
     private void BeginReload(PistolHand hand)
     {
         if (ReloadBusy || _player == null || _primary == null || _secondary == null || _input == null) return;
-        // The managed reload paths service an operable pistol; malfunctions are cleared natively.
         Weapon reloaded = hand == PistolHand.Offhand ? _secondary : _primary.Item;
         if (reloaded.MalfState.State != Weapon.EMalfunctionState.None || _shot?.NativeActionActive == true)
         {
@@ -137,27 +131,10 @@ public sealed partial class RuntimePlugin
             || _primary.CurrentOperation is not Player.FirearmController.Idling || _primary.IsTriggerPressed
             || _primary.CurrentOperation is Player.FirearmController.UtilityOperation)
         { Notify("Release the triggers and wait until both pistols are ready."); return; }
-        // Refuse before the left pistol is lowered.
         string? noSpare = NativeReloadService.Preflight(_player, _primary.Item, _preflightMagazines, out _);
         _preflightMagazines.Clear();
         if (noSpare != null) { RefuseReload("right", noSpare, ReloadFeedback.Refused(noSpare)); return; }
-        StopPrimaryTrigger(); StopOffhandTrigger();
-        if (!TryBeginReloadPresentation(draw: false))
-        { SetStatus("Native offhand holster pose unavailable; reload not started and both items unchanged."); Notify("The reload is not available right now."); return; }
-        _shot?.PlayHandlingSound("SndHolster");
-        _servicePlayer = _player;
-        _serviceOwner = _input.Owner;
-        _returnMain = _primary.Item; _returnOffhand = _secondary;
-        _reloadMainAddress = _returnMain.CurrentAddress;
-        _reloadOffhandAddress = _returnOffhand.CurrentAddress;
-        LogDiagnostic("DW_RELOAD_PRESENTATION step=holster_started weapon_moves=0"
-            + " main=" + _returnMain.Id + " offhand=" + _returnOffhand.Id
-            + " main_address=" + NativeReloadService.DescribeAddress(_reloadMainAddress)
-            + " offhand_address=" + NativeReloadService.DescribeAddress(_reloadOffhandAddress));
-        _reloadInputAdmitted = _ownerInputAdmitted; _returnReloadVerified = false;
-        _preparingReload = hand;
-        _preparePresented.Reset();
-        SetStatus("Holstering left pistol visually for the native right reload.");
+        StartReloadPresentation(hand);
     }
 
     private void RefuseReload(string hand, string refusal, ReloadFeedback feedback)
@@ -171,13 +148,47 @@ public sealed partial class RuntimePlugin
         Notify(feedback.Message);
     }
 
+    private bool StartReloadPresentation(PistolHand hand)
+    {
+        if (_player == null || _primary == null || _secondary == null || _input == null) return false;
+        StopPrimaryTrigger(); StopOffhandTrigger();
+        if (!TryBeginReloadPresentation(draw: false))
+        { SetStatus("Native offhand holster pose unavailable; reload not started and both items unchanged."); Notify("The reload is not available right now."); return false; }
+        _shot?.PlayHandlingSound("SndHolster");
+        CaptureReloadContext();
+        LogDiagnostic("DW_RELOAD_PRESENTATION step=holster_started weapon_moves=0"
+            + " main=" + _returnMain!.Id + " offhand=" + _returnOffhand!.Id
+            + " main_address=" + NativeReloadService.DescribeAddress(_reloadMainAddress)
+            + " offhand_address=" + NativeReloadService.DescribeAddress(_reloadOffhandAddress));
+        _preparingReload = hand;
+        _preparePresented.Reset();
+        SetStatus("Holstering left pistol visually for the native right reload.");
+        return true;
+    }
+
+    private void CaptureReloadContext()
+    {
+        _servicePlayer = _player;
+        _serviceOwner = _input!.Owner;
+        _returnMain = _primary!.Item; _returnOffhand = _secondary;
+        _reloadMainAddress = _returnMain.CurrentAddress;
+        _reloadOffhandAddress = _returnOffhand!.CurrentAddress;
+        _reloadInputAdmitted = _ownerInputAdmitted; _returnReloadVerified = false;
+    }
+
+    private void ClearReloadContext()
+    {
+        _returnMain = _returnOffhand = null;
+        _reloadMainAddress = _reloadOffhandAddress = null;
+        _servicePlayer = null; _serviceOwner = null; _reloadInputAdmitted = false;
+    }
+
     private void BeginOffhandMagazineReload()
     {
         if (_player == null || _primary == null || _secondary == null || _input == null || _shot == null
             || !_ownerInputAdmitted || !PairedInput.AllowsGameplay(_input.Owner)
             || _primary.CurrentOperation is not Player.FirearmController.Idling || _primary.IsTriggerPressed
             || _primary.CurrentOperation is Player.FirearmController.UtilityOperation) return;
-        // Refuse before any animation when the native swap could not be submitted.
         string? refusal = InactiveMagazineReload.Preflight(_player, _primary, _secondary, out bool chamberNeeded, out Magazine? next);
         if (refusal != null)
         {
@@ -213,7 +224,6 @@ public sealed partial class RuntimePlugin
         _offhandReload.Begin(_player, _primary, _secondary, LogDiagnostic);
     }
 
-    // Starts the left pistol's own native reload clip once the right hand holds its support grip.
     private OffhandShotContext.NativeCheckResult BeginNativeOffhandReload()
     {
         if (_shot == null || _secondary == null || _nativeReload == null || _offhandReloadNext == null || _offhandReload == null
@@ -224,9 +234,6 @@ public sealed partial class RuntimePlugin
             ? OffhandShotContext.NativeCheckResult.Started : OffhandShotContext.NativeCheckResult.Refused;
     }
 
-    // Update: ties the backpack-free native magazine transaction to the native clip events.
-    // Sprinting does not pause it: like EFT's own reloads, the clip, its magazine events and the
-    // transactions continue while the arms take the native sprint pose.
     private void AdvanceOffhandReload()
     {
         var events = _nativeReload;
@@ -243,13 +250,9 @@ public sealed partial class RuntimePlugin
             _offhandReloadSprinting = sprinting;
             LogDiagnostic("DW_OFFHAND_RELOAD step=" + (sprinting ? "sprint_started" : "sprint_stopped") + " submitted=" + reload.Started);
         }
-        // A clip that never reaches its first magazine event is ended natively at once.
         if (_shot.NativeReloadActive && !events.MagazineEventSeen && _shot.NativeActionSeconds > 4f) FinishStuckNativeAction();
         bool clipRunning = _shot.NativeReloadActive;
-        // An empty well has no magazine to take out: submit the insert as soon as the clip runs.
         bool insert = !reload.Started && _secondary.GetCurrentMagazine() == null;
-        // A clip that never reached its magazine events (refused, or ended) still settles the
-        // transaction: the swap and feed run without waiting for an event that cannot come.
         bool clipGone = action == null || (action.State != OffhandNativeAction.Phase.Holstering
             && action.State != OffhandNativeAction.Phase.Reaching && action.State != OffhandNativeAction.Phase.AwaitingNative && !clipRunning);
         if (!reload.Started && !reload.Interrupted && (events.MagOutSeen || clipGone || (insert && clipRunning)))
@@ -276,14 +279,11 @@ public sealed partial class RuntimePlugin
             reload.ReleaseChamber();
         }
         if (reload.Finished) _shot.SetNativeChamberState();
-        // The clip waits at the new magazine's appearance until the swap settled.
         if (_handPose != null)
             _handPose.HoldNativeAnimation = clipRunning && ((events.MagShown && !reload.SwapSettled)
                 || (events.ChamberEvent && reload.ChamberNeeded && reload.MagazineVerified && !reload.Finished));
     }
 
-    // An interrupted or settled left reload: the native clip is ended natively, the right
-    // pistol carry and the left magazine renderers are restored.
     private void EndOffhandReloadPresentation()
     {
         if (_nativeReload != null && _shot?.NativeReloadActive == true)
@@ -303,8 +303,6 @@ public sealed partial class RuntimePlugin
         if (_handPose != null) _handPose.HoldNativeAnimation = false;
     }
 
-    // The new magazine needs a freshly assembled offhand view. Rebuilding inside one
-    // Update keeps the left pistol in hand: no unpaired frame is ever presented.
     private void RefreshPairInPlace(Player player, Weapon main, Weapon offhand)
     {
         Unpair("Native left magazine settled; refreshing the offhand view in place.");
@@ -321,12 +319,11 @@ public sealed partial class RuntimePlugin
     {
         var service = _offhandReload;
         if (service == null) return;
-        // Never submitted: nothing native to settle. Otherwise the draw plays out first.
         if (!service.Finished && !(service.Interrupted && !service.Started)) return;
         if (service.Finished && !service.Interrupted && _offhandAction?.Check == OffhandShotContext.NativeCheck.Reload && _player != null) return;
-        // The magazine and chamber are settled; only the view refresh is left. Pairing is refused
-        // in the sprint pose, so a reload finished mid-sprint keeps the pair (and the reload busy
-        // state that blocks firing) until the sprint ends, then refreshes in place.
+        // The magazine and chamber are settled; only the view refresh is left. Pairing is refused in the sprint pose,
+        // so a
+        // reload finished mid-sprint keeps the pair (and the busy state that blocks firing) until the sprint ends.
         if (service.Verified && !service.Interrupted && _player != null && _player.IsSprintEnabled)
         {
             if (!_offhandReturnWaitsForSprint) LogDiagnostic("DW_OFFHAND_RELOAD step=return_waits_for_sprint native_verified=True");
@@ -341,7 +338,6 @@ public sealed partial class RuntimePlugin
         SetStatus(service.Message + (service.Interrupted ? " Interrupted; automatic pair restoration was not resumed." : ""));
         Player? player = _servicePlayer;
         Weapon? main = _returnMain, offhand = _returnOffhand;
-        // An unknown inventory outcome stops this pair for the raid; without both identities the runtime stops.
         if (service.CompletionUncertain)
         {
             if (main != null && offhand != null) _quarantine.Add(main.Id.ToString(), offhand.Id.ToString());
@@ -364,17 +360,24 @@ public sealed partial class RuntimePlugin
         else CancelReload(service.Message);
     }
 
-    private void StartPreparedReload()
+    private void StartPreparedReload(bool holdArms = false)
     {
         if (!_preparingReload.HasValue || _player == null || _primary == null || _secondary == null || _input == null) return;
         PistolHand hand = _preparingReload.Value;
         Player player = _player; PlayerOwner owner = _input.Owner;
         Weapon main = _primary.Item, offhand = _secondary;
+        Transform? weapon = holdArms ? PrimaryWeaponNode() : null;
         _preparingReload = null;
         ReleaseReloadPresentation();
         Unpair("Native reload in progress; dual stance restores after authoritative completion.");
         _handoff?.Restore();
-        _handoff = _holsterPoseCaptured ? LeftArmHandoff.TryCreate(player, _holsterPose, _handoffClip) : null;
+        ReleaseArcadeHold();
+        if (holdArms)
+        {
+            _arcadeHold = ArcadeReloadHold.TryCreate(player, _holsterPose, _arcadeRightPose, weapon, out string reason);
+            LogDiagnostic(_arcadeHold != null ? "DW_ARCADE_RELOAD step=hold_started" : "DW_ARCADE_RELOAD step=hold_unavailable reason=" + reason);
+        }
+        _handoff = _arcadeHold == null && _holsterPoseCaptured ? LeftArmHandoff.TryCreate(player, _holsterPose, _handoffClip) : null;
         _servicePlayer = player; _serviceOwner = owner;
         _reloadService = new NativeReloadService();
         if (!_reloadService.Begin(player, owner, main, offhand, hand,
@@ -401,6 +404,8 @@ public sealed partial class RuntimePlugin
         Player player = _servicePlayer!;
         Weapon main = _returnMain!, offhand = _returnOffhand!;
         int version = _reloadReturn.Version;
+        // Pairing samples the native bones: the held arms must be back on EFT's pose first.
+        _arcadeHold?.BeforeNativePose();
         TryPair(offhand);
         bool paired = _player == player && _primary?.Item == main && _secondary == offhand
             && _input != null && ReferenceEquals(_input.Translator._controller, _primary);
@@ -408,17 +413,20 @@ public sealed partial class RuntimePlugin
             + " main_mag=" + main.GetCurrentMagazine()?.Id + " offhand_mag=" + offhand.GetCurrentMagazine()?.Id);
         if (paired && _reloadReturn.BeginRecovery(version))
         {
-            if (!TryBeginReloadPresentation(draw: true))
+            ResumeArcadeTurn(main, offhand);
+            bool rising = TryBeginArcadeRise();
+            if (!rising && !TryBeginReloadPresentation(draw: true))
             { CancelReload("Native offhand draw pose unavailable; paired idle restored without claiming reload presentation success."); return; }
             _animation?.Reset(false);
             _drawStarted = Time.unscaledTime;
-            _shot?.PlayHandlingSound("SndDraw");
+            if (!rising) _shot?.PlayHandlingSound("SndDraw");
             _ownerInputAdmitted = _reloadInputAdmitted;
             _servicePlayer = player; _serviceOwner = _input!.Owner;
             _recoverPresented.Reset();
         }
         else
         {
+            ReleaseArcadeHold();
             CancelReload("Original pair could not bind once native readiness was established; no automatic retry.");
             if (_player != null) Unpair("Reload pair binding failed");
         }
@@ -461,8 +469,10 @@ public sealed partial class RuntimePlugin
     private void CancelReload(string reason)
     {
         _offhandReload?.Interrupt(reason);
+        CancelArcadeReload(reason);
         ReleaseReloadPresentation();
         _handoff?.Restore(); _handoff = null;
+        ReleaseArcadeHold();
         if (ReloadBusy)
             LogDiagnostic("DW_RELOAD_COMPLETE usable=False native_reload_verified="
                 + (_returnReloadVerified || _reloadService?.NativeReloadVerified == true) + " reason=" + reason);
@@ -496,7 +506,6 @@ public sealed partial class RuntimePlugin
         return true;
     }
 
-    // DW_* detail lines: written only while Diagnostics/Enabled is on.
     private void LogDiagnostic(string message)
     {
         if (_settings.Diagnostics.Value) Logger.LogInfo(message);
@@ -536,13 +545,19 @@ public sealed partial class RuntimePlugin
 
     private void ApplyReloadPresentation()
     {
-        // During the actual reload the paired display has been released and EFT
-        // alone owns both hands and the magazine. Only the cosmetic native
-        // holster/draw is retargeted to the otherwise inactive left hand.
+        // During the actual reload EFT alone owns both hands and the magazine; only the cosmetic native holster/draw is
+        // retargeted to the otherwise inactive left hand.
         if (!ReloadVisualTransition || _handPose == null || _visualRig == null) return;
         try
         {
             _handPose.CaptureNativePose();
+            if (_recoveringReload && _arcadeLowering != null && _arcadeCarry != null)
+            {
+                ApplyArcadeLowering();
+                _poseRecovery.ObserveValid();
+                if (_arcadeLowering.Done) _recoverPresented.Mark(Time.frameCount);
+                return;
+            }
             _handPose.ApplyRetarget();
             PresentLeftHolster(_recoveringReload);
             if (_preparingReload.HasValue) { _handPose.CopyLeftPose(_holsterPose); _holsterPoseCaptured = true; }

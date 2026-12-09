@@ -4,22 +4,27 @@ using EFT;
 using EFT.CameraControl;
 using UnityEngine;
 using UnityEngine.Rendering;
+using NQuaternion = System.Numerics.Quaternion;
+using NVector3 = System.Numerics.Vector3;
+using static DualWieldLab.NumericsConversion;
 
 namespace DualWieldLab;
 
-// Owns the assembled secondary presentation only. Never binds the player's animator, changes
-// camera masks, or creates another weapon/controller. Hierarchy and renderer discovery happen
-// once, before parenting under hands.
+// The assembled left-pistol presentation. Never binds the player's animator, changes camera masks or
+// creates another weapon or controller.
 internal sealed class OffhandVisualRig
 {
     private readonly Transform _model;
-    private readonly Transform _parent;
+    // Classic hangs the model under the primary controller, Arcade under the primary weapon instance
+    // (FollowFovCompensation).
+    private readonly Transform _parent, _compensatedParent;
+    private readonly Vector3 _modelScale;
+    private bool _followFovCompensation;
     private readonly Transform _root;
     private readonly Transform _primaryRoot;
     private readonly Transform _fireport;
     internal Transform Fireport => _fireport;
     private readonly Transform _primaryFireport;
-    // Grown only by Adopt, never per frame.
     private Renderer[] _renderers;
     private int[] _layers;
     private bool[] _forcedOff;
@@ -37,34 +42,24 @@ internal sealed class OffhandVisualRig
     private readonly Transform? _animatedWeapon;
     private bool _liveGripAligned;
     private bool _presentationVisible = true;
-    // Null when the pistol lacks EFT's IK marker hierarchy; left native actions then refuse.
     internal NativeClipRetarget? NativeClip { get; }
-    // Pistol-to-pistol grip correction in the offhand Weapon_root frame (identity for two
-    // identical models); see MeasureGripCorrection.
     private Vector3 _gripCorrectionPosition;
     private Quaternion _gripCorrectionRotation = Quaternion.identity;
-    // Inputs of the correction. The left side comes from the offhand prefab's own native idle,
-    // sampled once at construction; the right marker is read only while the right hands are in
-    // native idle (EFT animates the IK markers in every action clip).
+    // The left side is sampled once from the offhand prefab's idle; the right marker only at native idle,
+    // because EFT animates the IK markers in every action clip.
     private Matrix4x4 _leftMarkerIdle, _leftPalmIdle;
     private Transform? _rightMarker, _rightGun;
     private readonly Transform? _rightVisibleGun;
     private readonly Player.FirearmController _primary;
     private bool _gripCorrectionSettled;
-    // The right marker at native idle per pistol template (weapon geometry, constant per
-    // template), recorded at settled live idle. A draw pair of a template seen before is exact
-    // from the first frame; without an entry the correction is identity until the first idle
-    // frame and then eases in.
     private static readonly System.Collections.Generic.Dictionary<string, Matrix4x4> IdleRightMarkers = new();
-    // The correction applied this frame eases onto a newly settled value instead of snapping.
     private Vector3 _appliedCorrectionPosition;
     private Quaternion _appliedCorrectionRotation = Quaternion.identity;
     private bool _correctionApplied;
-    // The approved ready pose relative to the mirrored rendered right gun, recorded at paired idle
-    // and kept per pistol pair: draw/holster place the left gun at mirror(right) * offset, so both
-    // ends of a transition coincide with the ready pose (see AlignToMirroredGun).
     private static readonly System.Collections.Generic.Dictionary<string, (Vector3 Position, Quaternion Rotation)> MirrorOffsets = new();
     private readonly string _pairKey;
+    internal bool MirrorAboutCamera { get; set; }
+    private string MirrorKey => MirrorAboutCamera ? _pairKey + "|camera" : _pairKey;
     private readonly string _rightKey;
     internal bool GripCorrectionSettled => _gripCorrectionSettled;
     internal string GripCorrectionSummary { get; private set; } = "";
@@ -78,22 +73,22 @@ internal sealed class OffhandVisualRig
         _pairKey = pairKey;
         _rightKey = rightKey;
         _parent = primary.ControllerGameObject.transform;
+        _compensatedParent = primary.HandsHierarchy.Self;
+        _modelScale = _model.localScale;
         _root = prefab.Hierarchy.GetTransform(ECharacterWeaponBones.Weapon_root);
         _primaryRoot = primary.HandsHierarchy.GetTransform(ECharacterWeaponBones.Weapon_root);
         _primaryFireport = primary.CurrentFireport.Original;
-        if (_root == null || _primaryRoot == null || _primaryFireport == null)
+        if (_root == null || _primaryRoot == null || _primaryFireport == null || _compensatedParent == null)
             throw new InvalidOperationException("Native offhand/primary presentation transforms are missing.");
         _fireport = PrefabProbe.NativeFireport(prefab)
             ?? throw new InvalidOperationException("The assembled offhand has no native fireport.");
         _animatedWeapon = VisibleWeaponNode(_fireport, _root);
         _rightVisibleGun = VisibleWeaponNode(_primaryFireport, _primaryRoot);
+        _leftAnchor = FindStanceAnchor(_root, _fireport);
+        _rightAnchor = FindStanceAnchor(_primaryRoot, _primaryFireport);
         _camera = CameraManager.Instance?.Camera;
 
-        // Match a real primary geometry renderer rather than assuming a layer
-        // number, changing a camera mask, or copying particle/effect layers.
         _nativeLayer = -1;
-        // The whole controller also contains arms/auxiliary renderers; start at
-        // the native gun transform to select the weapon's rendering contract.
         if (primary.GunBaseTransform == null)
             throw new InvalidOperationException("The primary has no native gun transform for first-person geometry.");
         foreach (Renderer renderer in primary.GunBaseTransform.GetComponentsInChildren<Renderer>(true))
@@ -117,16 +112,14 @@ internal sealed class OffhandVisualRig
         _offscreen = new bool[_skins.Length];
         for (int i = 0; i < _skins.Length; i++) _offscreen[i] = _skins[i].updateWhenOffscreen;
 
-        // ResetStatesToDefault leaves the pistol animator in SPAWN (gun lowered), not IDLE. The
-        // native idle is sampled explicitly instead, without dispatching animation events or
-        // running SpawnOperation (which can transact chamber ammunition).
+        // ResetStatesToDefault leaves the animator in SPAWN, so idle is sampled directly: running SpawnOperation
+        // could transact chamber ammunition.
         var firearms = prefab.FirearmsAnimator;
         var animator = firearms.Animator;
         animator.enabled = true;
         prefab.ResetStatesToDefault();
-        // The isolated presentation never runs SpawnOperation.Start, which
-        // normally sets Active=true. Otherwise the next sampled IDLE frame
-        // follows the native hide transition even though every renderer is on.
+        // SpawnOperation.Start would set Active=true; without it the sampled IDLE frame would follow the native hide
+        // transition.
         firearms.SetActiveParam(true, resetLeftHand: false);
         firearms.SetFastHide(false);
         animator.Play(firearms.FullIdleStateName, FirearmsAnimator.HANDS_LAYER_INDEX, 0f);
@@ -149,7 +142,7 @@ internal sealed class OffhandVisualRig
         _readyGripPosition = _leftGripPositionLocal;
         _readyGripRotation = _leftGripRotationLocal;
         MeasureGripCorrection(prefab, primary, rightGrip, rightGripRotation);
-        _model.SetParent(_parent, true);
+        Attach();
         ApplyPresentationFlags();
         DiagnosticSummary = "Native idle sampled; owned animator advances explicitly without gameplay events; geometry=" + _renderers.Length
             + "; native_primary_layer=" + _nativeLayer
@@ -165,7 +158,6 @@ internal sealed class OffhandVisualRig
 
     private static bool IsGeometry(Renderer renderer) => renderer is MeshRenderer || renderer is SkinnedMeshRenderer;
 
-    // A model attached after the rig was built (the inserted magazine): same layer, visibility and restore.
     internal void Adopt(GameObject attached)
     {
         if (_restored || attached == null) return;
@@ -208,8 +200,8 @@ internal sealed class OffhandVisualRig
         }
         for (int i = 0; i < _skins.Length; i++)
             if (_skins[i] != null) _skins[i].updateWhenOffscreen = true;
-        // Preserve native enabled/active states for LODs, alternative magazines,
-        // cartridges and attachments. Enabling every child would duplicate them.
+        // Preserve native enabled states of LODs, alternative magazines and attachments; enabling every child
+        // duplicates them.
     }
 
     internal Vector3 LeftGripPosition => _root.TransformPoint(_leftGripPositionLocal);
@@ -232,8 +224,6 @@ internal sealed class OffhandVisualRig
 
     internal void UseNativeActionGrip()
     {
-        // During native holster/draw the animated weapon and hand both move.
-        // Their evaluated relative grip, not the cached idle grip, is the contact.
         Vector3 position = _root.InverseTransformPoint(_nativeGripDonor.position);
         Quaternion rotation = Quaternion.Inverse(_root.rotation) * _nativeGripDonor.rotation;
         _leftGripPositionLocal = new Vector3(-position.x, position.y, position.z);
@@ -247,8 +237,6 @@ internal sealed class OffhandVisualRig
         _leftGripRotationLocal = _readyGripRotation;
     }
 
-    // Cosmetic service visibility only. Native magazine/attachment enabled
-    // states and the controller's hierarchy/ownership remain untouched.
     internal void SetPresentationVisible(bool visible)
     {
         if (_restored) return;
@@ -257,7 +245,6 @@ internal sealed class OffhandVisualRig
             if (_renderers[i] != null) _renderers[i].forceRenderingOff = !visible;
     }
 
-    // Initial placement only, before a live native arm snapshot is available.
     internal void Align(Vector3 stance, float spacingScale)
     {
         EnsurePresentation();
@@ -289,8 +276,6 @@ internal sealed class OffhandVisualRig
             _appliedCorrectionPosition = Vector3.Lerp(_appliedCorrectionPosition, _gripCorrectionPosition, ease);
             _appliedCorrectionRotation = Quaternion.Slerp(_appliedCorrectionRotation, _gripCorrectionRotation, ease);
         }
-        // The palm came from the right pistol's grip; the left pistol sits where its own
-        // grip would put it. The callers' grip IK then moves the palm onto this gun.
         Quaternion rootRotation = _root.rotation;
         Vector3 rootPosition = _root.position + rootRotation * _appliedCorrectionPosition;
         Quaternion corrected = rootRotation * _appliedCorrectionRotation;
@@ -299,7 +284,6 @@ internal sealed class OffhandVisualRig
         _liveGripAligned = true;
     }
 
-    // The "weapon" node of the model that carries the given fireport (the rendered gun).
     private static Transform? VisibleWeaponNode(Transform fireport, Transform root)
     {
         for (Transform? node = fireport; node != null && node != root; node = node.parent)
@@ -307,40 +291,62 @@ internal sealed class OffhandVisualRig
         return null;
     }
 
-    // Native draw/holster (SpawnOperation/Remove): the left gun follows the mirror image of the
-    // rendered right gun (the weapon node above its fireport) in the hands' look space about the
-    // shoulder centre, the retarget's own mirror. EFT's draw and hide clips rotate the gun
-    // relative to the hand (the IK marker is animated), so a gun hung from the mirrored palm by
-    // its idle grip drifts off that path.
-    // The ready pose is not an exact mirror of the rendered right gun (the left muzzle sits a few
-    // centimetres deeper), so the offset recorded at paired idle (RecordMirrorOffset) is applied
-    // on top, making both ends of the transition the ready pose.
-    // weight < 1 blends from the current (palm-driven) placement; the caller's grip IK then puts
-    // the left palm on this gun.
-    internal void AlignToMirroredGun(Vector3 centre, Quaternion look, float weight)
+    // EFT's draw/holster clips rotate the gun relative to the hand (the IK marker is animated), so the left gun follows
+    // the mirror of the rendered right gun about NativeArmRetarget.MirrorCentre plus the hip offset recorded at paired
+    // idle.
+    internal void AlignToMirroredGun(Vector3 centre, Quaternion look, float weight, PistolPoseSample pose, in RecoilUndo recoil, in RigidPose kick)
     {
-        if (weight <= 0f || _animatedWeapon == null || !MirroredRightGun(centre, look, out Vector3 position, out Quaternion rotation)) return;
-        if (MirrorOffsets.TryGetValue(_pairKey, out var offset))
+        if (weight <= 0f || _animatedWeapon == null || !MirroredRightGun(centre, look, recoil, out Vector3 position, out Quaternion rotation)) return;
+        if (MirrorOffsets.TryGetValue(MirrorKey, out var offset))
         {
-            position += rotation * offset.Position;
-            rotation *= offset.Rotation;
+            var placed = MirrorMath.ApplyHipOffset(ToNumerics(position), ToNumerics(rotation), ToNumerics(offset.Position), ToNumerics(offset.Rotation));
+            position = FromNumerics(placed.Position);
+            rotation = FromNumerics(placed.Rotation);
         }
+        RigidPose kicked = new RigidPose(ToNumerics(position), ToNumerics(rotation)) * kick;
+        PlaceGun(FromNumerics(kicked.Position), FromNumerics(kicked.Rotation), weight, pose);
+    }
+
+    internal void ApplyNodeKick(in RigidPose kick)
+    {
+        if (_animatedWeapon == null) return;
+        RigidPose kicked = new RigidPose(ToNumerics(_animatedWeapon.position), ToNumerics(_animatedWeapon.rotation)) * kick;
+        PlaceGun(FromNumerics(kicked.Position), FromNumerics(kicked.Rotation), 1f, default);
+    }
+
+    internal void AlignToPartner(Vector3 position, Quaternion rotation, float weight, PistolPoseSample pose)
+    {
+        if (weight <= 0f || _animatedWeapon == null) return;
+        PlaceGun(position, rotation, weight, pose);
+    }
+
+    private void PlaceGun(Vector3 position, Quaternion rotation, float weight, PistolPoseSample pose)
+    {
+        if (pose.PitchUpDegrees != 0f || pose.VerticalMetres != 0f || pose.ForwardMetres != 0f) ApplyLeftKick(ref position, ref rotation, pose);
         if (weight < 1f)
         {
-            position = Vector3.Lerp(_animatedWeapon.position, position, weight);
+            position = Vector3.Lerp(_animatedWeapon!.position, position, weight);
             rotation = Quaternion.Slerp(_animatedWeapon.rotation, rotation, weight);
         }
-        _model.rotation = rotation * Quaternion.Inverse(_animatedWeapon.rotation) * _model.rotation;
+        _model.rotation = rotation * Quaternion.Inverse(_animatedWeapon!.rotation) * _model.rotation;
         _model.position += position - _animatedWeapon.position;
     }
 
-    // Settled paired idle, after the final placement of the pass: the ready pose relative to the
-    // mirrored rendered right gun. A frame's sample is its last pass (what EFT renders). It is
-    // stored only after StableFrames consecutive frames agree, so a transient frame (the frame a
-    // switch begins in, a procedural draw-in) never becomes the offset for later transitions.
-    internal void RecordMirrorOffset(Vector3 centre, Quaternion look)
+    private void ApplyLeftKick(ref Vector3 position, ref Quaternion rotation, PistolPoseSample pose)
     {
-        if (_animatedWeapon == null || !RightHandsIdle() || !MirroredRightGun(centre, look, out Vector3 position, out Quaternion rotation)) return;
+        Quaternion toTarget = rotation * Quaternion.Inverse(_animatedWeapon!.rotation);
+        Vector3 grip = position + toTarget * (LeftGripPosition - _animatedWeapon.position);
+        var kicked = MirrorMath.Kick(ToNumerics(position), ToNumerics(rotation), ToNumerics(grip), ToNumerics(toTarget * _root.rotation),
+            pose.PitchUpDegrees, pose.VerticalMetres, pose.ForwardMetres);
+        position = FromNumerics(kicked.Position);
+        rotation = FromNumerics(kicked.Rotation);
+    }
+
+    // The ready pose relative to the mirrored right gun, taken from the last pass of a frame (what renders) and
+    // stored only after StableFrames agreeing frames, so a transient frame never becomes the offset.
+    internal void RecordMirrorOffset(Vector3 centre, Quaternion look, in RecoilUndo recoil)
+    {
+        if (_animatedWeapon == null || !RightHandsIdle() || !MirroredRightGun(centre, look, recoil, out Vector3 position, out Quaternion rotation)) return;
         Quaternion inverse = Quaternion.Inverse(rotation);
         var sample = (inverse * (_animatedWeapon.position - position), inverse * _animatedWeapon.rotation);
         int frame = Time.frameCount;
@@ -350,7 +356,7 @@ internal sealed class OffhandVisualRig
             _stableFrames = consecutive && _settledFrames > 0 && Agrees(_frameSample, _settledSample) ? _stableFrames + 1 : 0;
             _settledSample = consecutive ? _frameSample : sample;
             _settledFrames = consecutive ? _settledFrames + 1 : 0;
-            if (_stableFrames >= StableFrames) MirrorOffsets[_pairKey] = _settledSample;
+            if (_stableFrames >= StableFrames) MirrorOffsets[MirrorKey] = _settledSample;
             _sampleFrame = frame;
         }
         _frameSample = sample;
@@ -363,30 +369,53 @@ internal sealed class OffhandVisualRig
     private static bool Agrees((Vector3 Position, Quaternion Rotation) a, (Vector3 Position, Quaternion Rotation) b)
         => Vector3.Distance(a.Position, b.Position) < .003f && Quaternion.Angle(a.Rotation, b.Rotation) < 1f;
 
-    private bool MirroredRightGun(Vector3 centre, Quaternion look, out Vector3 position, out Quaternion rotation)
+    internal bool MirroredRightGun(Vector3 centre, Quaternion look, in RecoilUndo recoil, out Vector3 position, out Quaternion rotation)
     {
         Transform? right = _rightVisibleGun ?? _rightGun;
         position = default; rotation = Quaternion.identity;
         if (right == null) return false;
-        Quaternion inverseLook = Quaternion.Inverse(look);
-        Vector3 local = inverseLook * (right.position - centre);
-        Quaternion lookRotation = inverseLook * right.rotation;
-        position = centre + look * new Vector3(-local.x, local.y, local.z);
-        rotation = look * new Quaternion(lookRotation.x, -lookRotation.y, -lookRotation.z, lookRotation.w);
+        NVector3 p = ToNumerics(right.position);
+        NQuaternion r = ToNumerics(right.rotation);
+        if (recoil.Active) (p, r) = MirrorMath.RemoveRecoil(p, r, ToNumerics(recoil.Pivot), ToNumerics(recoil.Rotation), ToNumerics(recoil.Offset));
+        (p, r) = MirrorMath.Reflect(p, r, ToNumerics(centre), ToNumerics(look));
+        position = FromNumerics(p);
+        rotation = FromNumerics(r);
         return true;
     }
 
-    // The left palm mirrors the right hand, which holds the RIGHT pistol at that pistol's own
-    // grip (its weapon_R_IK_marker, where EFT's limb IK puts the palm). Hanging the left pistol
-    // from that palm by the left pistol's grip leaks the right pistol's grip into the left
-    // pistol's pose: identical models cancel, different models rotate the left gun. The
-    // correction is the difference of the two native grip markers, carried into the left gun's
-    // frame through its native palm, then mirrored like the grip:
+
+    private readonly Transform? _leftAnchor, _rightAnchor;
+    internal Transform? RightNode => _rightVisibleGun ?? _rightGun;
+    internal Transform? LeftNode => _animatedWeapon;
+    internal Transform? RightAnchor => _rightAnchor;
+    internal Renderer[] LeftGunRenderers => _renderers;
+    internal Transform? RightGunBase => _primary.GunBaseTransform;
+    internal Transform? LeftAnchor => _leftAnchor;
+    internal Transform RightFireport => _primaryFireport;
+    internal Transform LeftFireport => _fireport;
+    internal Transform? RightGripMarker => _rightMarker;
+
+    // EFT aligns the camera to aim_camera on the sight line; mod_sight_rear and the fireport are fallbacks.
+    private static Transform? FindStanceAnchor(Transform root, Transform fireport)
+    {
+        Transform? rear = null;
+        foreach (Transform transform in root.GetComponentsInChildren<Transform>(true))
+        {
+            if (!transform.gameObject.activeInHierarchy) continue;
+            if (transform.name == "aim_camera") return transform;
+            if (rear == null && transform.name == "mod_sight_rear") rear = transform;
+        }
+        return rear ?? fireport;
+    }
+
+    // The left palm mirrors the right hand, which holds the right pistol at its weapon_R_IK_marker. Hanging the left
+    // pistol from that palm by its own grip would leak the right grip into its pose (identical models cancel,
+    // different ones rotate the gun). The correction is the difference of the two native grip markers, carried
+    // through the left native palm:
     //   W = P_left * K_right^-1 * K_left * P_left^-1
-    // P_left: left pistol's native idle palm; K: R IK markers in their pistol's weapon-node frame.
-    // The right palm itself is not used: at idle EFT's IK puts it on K_right, but outside idle
-    // (a draw, a reload ending) it is well off the marker. The right marker is likewise only
-    // trusted at native idle; a pair made mid-transition settles on the first idle frame.
+    // P_left: left native idle palm; K: IK markers in their weapon-node frame. The right palm is off the marker
+    // outside idle, so the marker is trusted only at native idle; a pair made mid-transition settles on the
+    // first idle frame.
     private void MeasureGripCorrection(WeaponPrefab prefab, Player.FirearmController primary, Vector3 palmPosition, Quaternion palmRotation)
     {
         Transform? leftMarker = prefab.Hierarchy.GetTransform(ECharacterWeaponBones.weapon_R_IK_marker);
@@ -410,7 +439,6 @@ internal sealed class OffhandVisualRig
 
     private static Matrix4x4 RelativePose(Transform frame, Transform bone) => frame.worldToLocalMatrix * bone.localToWorldMatrix;
 
-    // Diagnostic at native idle: the recorded idle marker against the live one.
     internal string IdleMarkerCheck()
     {
         if (_rightMarker == null || _rightGun == null || !RightHandsIdle()
@@ -420,9 +448,8 @@ internal sealed class OffhandVisualRig
             + " marker_recorded_vs_live_deg=" + Quaternion.Angle(recorded.rotation, live.rotation).ToString("F2");
     }
 
-    // Settled native idle only. A controller just created for a draw can still report its
-    // pooled animator's last IDLE state on the first SpawnOperation frame; the operation check
-    // keeps that from being measured (and cached) as the idle marker.
+    // A controller just created for a draw can report its pooled animator's stale IDLE on the first SpawnOperation
+    // frame; the operation check keeps that from being cached as the idle marker.
     internal bool RightHandsIdle()
     {
         var firearms = _primary.FirearmsAnimator;
@@ -453,18 +480,41 @@ internal sealed class OffhandVisualRig
         GripCorrectionChanged = true;
     }
 
-    // Set when the correction is (re)measured, for the caller's DW_GRIP diagnostic.
     internal bool GripCorrectionChanged { get; set; }
 
     private void EnsurePresentation()
     {
         if (_restored || _model == null || _root == null || _primaryRoot == null || _parent == null)
             throw new InvalidOperationException("An offhand presentation transform is unavailable.");
-        if (_model.parent != _parent) _model.SetParent(_parent, true);
+        Attach();
         ApplyPresentationFlags();
     }
 
-    // Explicit pair/stance diagnostics only; never called every frame.
+    // Arcade hangs the model under the primary weapon instance. EFT's FOV compensation
+    // (FirstPersonStrategy.ApplyFovAdjustments, after VisualPass, undone at frame end) compresses that instance and
+    // the ribcage along the view, so the left pistol must be compressed with them whichever pass placed it last.
+    internal bool FollowFovCompensation
+    {
+        get => _followFovCompensation;
+        set
+        {
+            _followFovCompensation = value;
+            if (!_restored) Attach();
+        }
+    }
+
+    private Transform Parent => _followFovCompensation ? _compensatedParent : _parent;
+
+    // Keeps the world pose and the model's own scale: keeping world scale under a compressed parent would bake
+    // the compression into the model.
+    private void Attach()
+    {
+        Transform parent = Parent;
+        if (_model.parent == parent) return;
+        _model.SetParent(parent, true);
+        _model.localScale = _modelScale;
+    }
+
     internal string CaptureDiagnostic()
     {
         var text = new StringBuilder("DW_VISUAL");
@@ -474,7 +524,8 @@ internal sealed class OffhandVisualRig
             text.Append(" animated_weapon_local_position=").Append(_animatedWeapon.localPosition.ToString("F4"))
                 .Append(" animated_weapon_local_rotation=").Append(_animatedWeapon.localRotation.eulerAngles.ToString("F2"));
         text.Append(" active=").Append(_model != null && _model.gameObject.activeInHierarchy);
-        text.Append(" parent_ok=").Append(_model != null && _model.parent == _parent);
+        text.Append(" parent_ok=").Append(_model != null && _model.parent == Parent)
+            .Append(" fov_compensated=").Append(_followFovCompensation);
         text.Append(" renderers=").Append(_renderers.Length);
         int enabled = 0, active = 0, forced = 0, masked = 0;
         for (int i = 0; i < _renderers.Length; i++)
@@ -503,6 +554,10 @@ internal sealed class OffhandVisualRig
     internal void Restore()
     {
         if (_restored) return;
+        // Back on the controller before pooling: pooling detaches keeping world scale, which must not be under the
+        // compressed weapon instance.
+        _followFovCompensation = false;
+        if (_model != null) Attach();
         for (int i = 0; i < _renderers.Length; i++)
         {
             Renderer renderer = _renderers[i];
@@ -515,4 +570,14 @@ internal sealed class OffhandVisualRig
             if (_skins[i] != null) _skins[i].updateWhenOffscreen = _offscreen[i];
         _restored = true;
     }
+}
+
+internal readonly struct RecoilUndo
+{
+    internal readonly bool Active;
+    internal readonly Vector3 Pivot, Offset;
+    internal readonly Quaternion Rotation;
+
+    internal RecoilUndo(Vector3 pivot, Quaternion rotation, Vector3 offset)
+    { Active = true; Pivot = pivot; Rotation = rotation; Offset = offset; }
 }

@@ -25,13 +25,15 @@ internal static class NativeArmRetargetMath
     internal static Quaternion TransferLook(Quaternion sourcePoseBody, Quaternion sourceBindBody,
         Quaternion targetBindBody, Quaternion sourceLookBody, Quaternion currentLookBody)
     {
-        // Mouse-look is a shared rigid motion, not an action to mirror.
         Quaternion residual = Quaternion.Inverse(sourceLookBody) * sourcePoseBody;
         return Quaternion.Normalize(currentLookBody * TransferBody(residual, sourceBindBody, targetBindBody));
     }
 
     internal static Vector3 ReflectPalm(Vector3 rightPalmInLook)
         => new Vector3(-rightPalmInLook.X, rightPalmInLook.Y, rightPalmInLook.Z);
+
+    internal static Vector3 CentreOnPlane(Vector3 centre, Vector3 planePoint, Vector3 lateral)
+        => centre + lateral * Vector3.Dot(planePoint - centre, lateral);
 
     internal static bool IsValid(Quaternion value)
         => Finite(value.X) && Finite(value.Y) && Finite(value.Z) && Finite(value.W)

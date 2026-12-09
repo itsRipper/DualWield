@@ -6,7 +6,6 @@ namespace DualWieldLab;
 
 internal static class HideoutRangeContext
 {
-    // Native state/reference predicates only; suitable for input and lifecycle gates.
     internal static string? Refusal(Player player, PlayerOwner owner)
     {
         if (!(player is HideoutPlayer rangePlayer) || !(owner is HideoutPlayerOwner rangeOwner)
@@ -24,7 +23,6 @@ internal static class HideoutRangeContext
             player.MovementContext.BlockFirearms, cloneBound, separate);
     }
 
-    // Executed once during a requested pairing, never while firing or in a frame scan.
     internal static string? ValidateWeapons(Player player, Weapon primary, Weapon offhand)
     {
         if (!(player is HideoutPlayer rangePlayer)) return "Native hideout range player is unavailable.";

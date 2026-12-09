@@ -5,14 +5,8 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// Left native handling (examine, chamber check / malfunction clear, magazine check, magazine
-// reload). The operation and its clip are native and run on the offhand context; this only
-// frees the right hand for it: the right pistol holsters on the Alt+R clip, the left gun follows
-// its own clip through NativeClipRetarget (left palm on the gun, right palm on the mirrored left
-// IK marker), then the right pistol draws.
 internal sealed class OffhandNativeAction
 {
-    // Reaching: reload only; the right hand takes the support grip before the native clip starts.
     internal enum Phase { Holstering, Reaching, AwaitingNative, Native, Releasing, Drawing, Finished }
 
     private readonly ReloadClip _reload, _service;
@@ -104,8 +98,6 @@ internal sealed class OffhandNativeAction
         }
     }
 
-    // started=false: native rules refused or only notified; the right pistol draws at once
-    // (a reload that never started releases the support grip first).
     internal void NativeStarted(bool started)
     {
         if (State != Phase.AwaitingNative) return;
@@ -116,7 +108,6 @@ internal sealed class OffhandNativeAction
 
     private void Enter(Phase phase) { State = phase; _phaseTime = 0f; }
 
-    // Native OnMagHide / OnMagShow: the old magazine is put away, the next one appears in hand.
     internal void SetMagazineVisible(bool visible)
     {
         if (_restored) return;
@@ -150,7 +141,6 @@ internal sealed class OffhandNativeAction
         return _service.Scalar("curl", held ? _service.Marker("reach_end") : _phaseTime * _service.Fps);
     }
 
-    // After OffhandHandPose.CaptureNativePose in the same native pass.
     internal void Apply(PistolPoseSample pose)
     {
         if (_restored) return;
@@ -161,8 +151,6 @@ internal sealed class OffhandNativeAction
         _carry.Capture(palm);
         _clip.Sample();
 
-        // Paired idle first (same as AlignModel), then the gun moves by its own mirrored clip
-        // and the left palm stays on it.
         _hand.ApplyRetarget();
         _rig.RestoreReadyGrip();
         _rig.AlignToPalm(_hand.PalmPosition, _hand.PalmRotation, pose);

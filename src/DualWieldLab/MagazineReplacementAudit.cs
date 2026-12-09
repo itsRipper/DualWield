@@ -2,7 +2,6 @@ namespace DualWieldLab;
 
 internal static class MagazineReplacementAudit
 {
-    // oldBefore/oldAfter are 0 for an insert. The chamber gains a round only where NativeFeed says so.
     internal static bool Counts(int oldBefore, int spareBefore, int chamberBefore,
         int oldAfter, int spareAfter, int chamberAfter, bool spareCompatible)
     {

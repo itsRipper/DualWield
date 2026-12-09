@@ -103,6 +103,9 @@ internal static class AutomaticChecks
         check("Native primary budget callback subscribed and unsubscribed",Has(M(rt,"TryPair"),"add_OnShot")&&Has(M(rt,"Unpair"),"remove_OnShot"));
         check("Primary bounded guard checks exact native Controller",M(rt,"BeforeAutomaticUpdate").Body.Instructions.Any(i=>i.Operand is FieldReference f&&f.Name=="Controller")&&Has(M(rt,"BeforeAutomaticUpdate"),"BoundedNativeStep"));
         check("Native automatic release goes to idle before update",Has(M(rt,"BeforeAutomaticUpdate"),"SwitchToIdling")&&Has(M(rt,"Unpair"),"SwitchToIdling"));
+        check("Native full-auto cycle (Arcade lets it finish): ProcessEvents ejects the shell and sets the bolt catch, fire end switches to idle while the trigger is up, a press only sets the flag",
+            Has(M(op,"ProcessEvents"),"SetBoltCatch")&&Has(M(op,"ProcessEvents"),"InternalOnShellEjectEvent")&&Has(M(op,"ProcessEvents"),"InternalOnFireEndEvent")
+            &&Has(M(op,"InternalOnFireEndEvent"),"SwitchToIdling")&&!Has(M(op,"SetTriggerPressed"),"SwitchToIdling"));
         check("Primary release synchronizes native translator trigger flag",M(rt,"StopPrimaryTrigger").Body.Instructions.Any(i=>i.Operand is FieldReference f&&f.Name=="_firearmTriggerPressed"));
         check("Automatic repeats use same shared TryFire",Has(M(rt,"Update"),"ClaimRepeat")&&Has(M(rt,"Update"),"TryFire"));
         check("Automatic loop sound release remains native",Has(M(pt["DualWieldLab.OffhandShotContext"],"ReleaseTrigger"),"set_IsTriggerPressed"));

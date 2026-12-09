@@ -6,7 +6,6 @@ using UnityEngine;
 
 namespace DualWieldLab;
 
-// What automatic pairing needs from the runtime: its busy state and the ordinary pairing path.
 internal interface IPairingHost
 {
     bool Faulted { get; }
@@ -23,12 +22,8 @@ internal interface IPairingHost
     void LogDiagnostic(string line);
 }
 
-// When pairing starts without Alt+V: on the native draw of a holster pair, after the inventory
-// closes (resuming the suspended pair or pairing newly filled holsters), and by reselecting the
-// HOLSTER pistol when the HOLSTERLEFT pistol is in hands. Pairing itself stays in the runtime.
 internal sealed class HolsterAutoPairing
 {
-    // Equipment slot name appended by the dual-holster server mod.
     internal const string LeftHolsterSlot = "HolsterLeft";
 
     private sealed class InventoryResume
@@ -43,16 +38,10 @@ internal sealed class HolsterAutoPairing
     private readonly IPairingHost _host;
     private InventoryResume? _inventoryResume;
     private readonly PresentationFrameGate _resumeFrame = new PresentationFrameGate();
-    // EFT's hands-changed event arms automatic pairing when both holster slots hold compatible
-    // pistols and the right one is drawn; Update pairs on the first frame of the native draw.
-    // A manual unpair is respected until the hands change again.
     private Player? _handsWatched;
     private bool _autoPairArmed, _autoPairSuppressed;
     private float _autoPairArmedAt;
-    // A HOLSTER reselection made for pairing (Alt+V, inventory close) pairs on its draw even
-    // with automatic pairing disabled.
     private bool _pairOnNextDraw;
-    // Inventory closed without a pair to resume: one check whether the holsters now form a pair.
     private Player? _holsterCheckPlayer;
     private float _holsterCheckClosedAt;
     private readonly PresentationFrameGate _holsterCheckFrame = new PresentationFrameGate();
@@ -72,14 +61,12 @@ internal sealed class HolsterAutoPairing
         else if (_holsterCheckPlayer != null) CheckHolstersAfterInventory();
     }
 
-    // Alt+V or the diagnostic toggle: nothing pending survives a manual decision.
     internal void CancelPending()
     {
         _inventoryResume = null;
         _autoPairArmed = false;
     }
 
-    // Deliberately unpaired: no automatic pairing until the hands change again.
     internal void SuppressUntilHandsChange() => _autoPairSuppressed = true;
 
     internal void Disarm() => _autoPairArmed = false;
@@ -97,7 +84,6 @@ internal sealed class HolsterAutoPairing
         _handsWatched = null;
     }
 
-    // Closing: equipment may now form a holster pair while a single pistol is in hands.
     internal void OnInventoryClosed(Player player)
     {
         if (_inventoryResume != null) return;
@@ -115,8 +101,6 @@ internal sealed class HolsterAutoPairing
         _host.LogDiagnostic("DW_INVENTORY_SUSPEND main=" + main.Id + " offhand=" + offhand.Id);
     }
 
-    // notify=false: a legitimate result of the inventory change (a non-pistol or a single
-    // holstered pistol in hands), not a failure to report.
     private void DropInventoryResume(string reason, bool notify = true)
     {
         if (_inventoryResume == null) return;
@@ -125,9 +109,6 @@ internal sealed class HolsterAutoPairing
         if (notify) _host.Notify("Dual wield could not resume after the inventory: " + reason + ". Alt+V pairs again.");
     }
 
-    // After an inventory close with no pair to resume: once the hands are ready, the holsters
-    // that now form a pair are paired (HOLSTER pistol in hands) or the HOLSTER pistol is
-    // reselected for it (HOLSTERLEFT pistol in hands).
     private void CheckHolstersAfterInventory()
     {
         Player? player = _holsterCheckPlayer;
@@ -149,8 +130,6 @@ internal sealed class HolsterAutoPairing
         else SelectRightHolsterForPair(player, "inventory_closed");
     }
 
-    // Same native readiness the reload restoration uses, then the ordinary pairing path,
-    // which re-validates ownership, backpack placement and compatibility from scratch.
     private void TryResumeAfterInventory()
     {
         var resume = _inventoryResume!;
@@ -160,24 +139,18 @@ internal sealed class HolsterAutoPairing
         { DropInventoryResume("player or world changed"); return; }
         if (player.IsInventoryOpened) { resume.ClosedAt = Time.unscaledTime; _resumeFrame.Reset(); return; }
         if (Time.unscaledTime - resume.ClosedAt > 10f) { DropInventoryResume("native hands did not become ready"); return; }
-        // Suspend and refresh: whatever the inventory changed (a swapped holster pistol, new
-        // attachments, the shooting range re-cloning its items) is paired fresh. The remembered
-        // left pistol is kept only if it is still the same item at the same address.
         var controller = player.HandsController as Player.FirearmController;
         if (controller != null && !WeaponCompatibility.IsCandidate(controller.Item) &&!player.InventoryController.IsChangingWeapon)
         { DropInventoryResume("a non-pistol is in hands", notify: false); return; }
         if (!PistolHandsReady(player, resume.Owner, controller)) { _resumeFrame.Reset(); return; }
         _resumeFrame.Mark(Time.frameCount);
         if (!_resumeFrame.Ready(Time.frameCount)) return;
-        // The HOLSTERLEFT pistol in hands: with a filled HOLSTER the pair is reselected natively,
-        // otherwise it is a legitimate single pistol. Never a backpack search.
         if (InLeftHolster(controller!.Item))
         {
             bool selecting = SelectRightHolsterForPair(player, "inventory_resume");
             DropInventoryResume(selecting ? "right holster pistol reselected for the pair" : "single left-holster pistol", notify: false);
             return;
         }
-        // A holster pair whose left pistol was removed is now a single right pistol.
         if (resume.OffhandAddress?.Container?.ID == LeftHolsterSlot && controller.Item.CurrentAddress?.Container?.ID == "Holster"
             && !HolsterPairCompatible(player))
         { DropInventoryResume("single right-holster pistol", notify: false); return; }
@@ -191,7 +164,6 @@ internal sealed class HolsterAutoPairing
         if (paired) _host.SetStatus(sameOffhand ? "Dual wield restored after inventory." : "Dual wield refreshed with the equipped pistols.");
     }
 
-    // A drawn pistol, idle, with native input bound to it: the state pairing needs.
     private bool PistolHandsReady(Player player, PlayerOwner owner, Player.FirearmController? controller)
         => controller != null && !controller.Destroyed && WeaponCompatibility.IsCandidate(controller.Item)
             && controller.CurrentOperation is Player.FirearmController.Idling && !controller.IsInReloadOperation()
@@ -200,7 +172,6 @@ internal sealed class HolsterAutoPairing
             && owner.HandsInputTranslator is FirearmHandsInputTranslator translator
             && ReferenceEquals(translator._controller, controller) && PairedInput.AllowsGameplay(owner);
 
-    // Follows the local player's native hands-changed event (no inventory polling).
     private void WatchHands()
     {
         Player? player = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance.MainPlayer : null;
@@ -226,7 +197,6 @@ internal sealed class HolsterAutoPairing
             ReportUnsupportedHolsterPistol(_handsWatched, drawn.Item);
     }
 
-    // Two holstered pistols that can never pair (mechanism): say so rather than silently not pairing.
     private void ReportUnsupportedHolsterPistol(Player player, Item drawn)
     {
         if (drawn.CurrentAddress?.Container?.ID != "Holster" || !(drawn is Weapon right) || !WeaponCompatibility.IsCandidate(right)) return;
@@ -235,11 +205,9 @@ internal sealed class HolsterAutoPairing
         if (reason != null) _host.NotifyCompatibility(reason);
     }
 
-    // Only the two genuine holster slots arm automatic pairing; a backpack pistol never does.
     private static bool BothHolstersCompatible(Player player, Item drawn)
         => WeaponCompatibility.IsCandidate(drawn) && drawn.CurrentAddress?.Container?.ID == "Holster" && HolsterPairCompatible(player);
 
-    // The equipped holster pair itself: HOLSTER pistol as primary, HOLSTERLEFT pistol as offhand.
     private static bool HolsterPairCompatible(Player player)
     {
         var right = player.Equipment.GetSlot(EquipmentSlot.Holster).ContainedItem as Weapon;
@@ -250,10 +218,7 @@ internal sealed class HolsterAutoPairing
 
     private static bool InLeftHolster(Item item) => item.CurrentAddress?.Container?.ID == LeftHolsterSlot;
 
-    // The HOLSTERLEFT pistol is in hands (selected while HOLSTER was empty) and HOLSTER now holds
-    // a compatible pistol: the pair is the two holsters, so EFT's own selection draws the
-    // HOLSTER pistol and automatic pairing follows on that draw. No item is moved; the left-hand
-    // pistol in hands is never paired with a backpack search.
+    // EFT's own selection draws the HOLSTER pistol and pairing follows on that draw.
     internal bool SelectRightHolsterForPair(Player player, string reason)
     {
         if (!(player.HandsController is Player.FirearmController controller) || !InLeftHolster(controller.Item)
@@ -266,8 +231,6 @@ internal sealed class HolsterAutoPairing
         return true;
     }
 
-    // Pairs on the first frame of the native draw (or at idle, for a pistol already in hands),
-    // so the left pistol is drawn by the same mirrored native draw as the right one.
     private void TryAutoPair()
     {
         Player? player = _handsWatched;

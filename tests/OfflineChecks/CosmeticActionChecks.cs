@@ -40,11 +40,14 @@ internal static class CosmeticActionChecks
             !Has(M("OffhandHandPose","FinishPresentationAction"),"Play")&&!Has(advance,"Play"));
         var request=M("RuntimePlugin","BeginReload");
         var refusal=request.Body.Instructions.First(i=>i.Operand is MethodReference m&&m.Name=="BeginOffhandMagazineReload");
-        var action=request.Body.Instructions.First(i=>i.Operand is MethodReference m&&m.Name=="TryBeginReloadPresentation");
+        // The holster presentation (shared with the Arcade reload) starts in StartReloadPresentation.
+        var start=M("RuntimePlugin","StartReloadPresentation");
+        var action=request.Body.Instructions.First(i=>i.Operand is MethodReference m&&m.Name=="StartReloadPresentation");
         check("Left inventory reload routes separately before primary cosmetic holster choreography",
-            refusal.Offset<action.Offset&&request.Body.Instructions.Any(i=>i.Offset>refusal.Offset&&i.Offset<action.Offset&&i.OpCode==OpCodes.Ret)&&!Has(request,"Unpair"));
+            refusal.Offset<action.Offset&&request.Body.Instructions.Any(i=>i.Offset>refusal.Offset&&i.Offset<action.Offset&&i.OpCode==OpCodes.Ret)&&!Has(request,"Unpair")
+            &&Has(start,"TryBeginReloadPresentation")&&!Has(start,"Unpair"));
         check("Native right reload starts only through the existing active controller after holster presentation",
-            Has(M("RuntimePlugin","StartPreparedReload"),"Begin")&&!Has(request,"Begin")&&Has(presentation,"get_PresentationFinished"));
+            Has(M("RuntimePlugin","StartPreparedReload"),"Begin")&&!Has(request,"Begin")&&!Has(start,"Begin")&&Has(presentation,"get_PresentationFinished"));
         check("Final pair admission requires equipped native idle and real visible geometry",
             Has(M("RuntimePlugin","ReloadPairedReady"),"get_PairedIdleReady")&&Has(M("RuntimePlugin","ReloadPairedReady"),"get_HasVisibleGeometry"));
         check("Visible geometry proof observes cached native flags and camera layer without enabling every renderer",
@@ -56,7 +59,7 @@ internal static class CosmeticActionChecks
             Has(M("RuntimePlugin","DrainDiagnostics"),"DescribeAddress")&&Has(M("RuntimePlugin","DrainDiagnostics"),"get_HandsController"));
         check("Original pistol addresses span cosmetic preparation and later native readiness",
             Has(M("RuntimePlugin","Update"),"ReloadAddressesMatch")&&Has(M("RuntimePlugin","ReloadNativeReady"),"ReloadAddressesMatch")
-            &&Field(request,"_reloadMainAddress")&&Field(request,"_reloadOffhandAddress"));
+            &&Field(start,"_reloadMainAddress")&&Field(start,"_reloadOffhandAddress"));
         check("Address proof is released on cancellation instead of retaining stale session items",
             Field(M("RuntimePlugin","CancelReload"),"_reloadMainAddress")&&Field(M("RuntimePlugin","CancelReload"),"_reloadOffhandAddress"));
     }
